@@ -65,6 +65,7 @@ Open-source project maintained as `drajb/whisper-local` by Rohit Burani. Interna
 | **Autostart** | `autostart.py` | Opt-in launch-on-login (Windows Run key / macOS LaunchAgent) | winreg |
 | **Console Welcome** | `onboarding_tutorial.py` | One-time first-launch console welcome banner | - |
 | **Whisper.cpp Backend** | `whisper_engine_cpp.py` | Opt-in `whisper_cpp` backend mirroring WhisperEngine's API | pywhispercpp |
+| **OpenVINO Backend** | `whisper_engine_openvino.py` | Opt-in `openvino` backend for Intel GPUs (Arc / iGPU / NPU) | openvino-genai |
 | **Foreground App** | `platform/*/foreground.py` | Detects the active window/app for per-app rules | pywin32 / pyobjc |
 | **Window Theme** | `ui_theme.py` | Light / dark / follow-the-system colours for the Tk windows | winreg, defaults |
 | **Mouse Trigger** | `platform/*/mouse.py` | Mouse button as push-to-talk (low-level hook on Windows) | ctypes |
