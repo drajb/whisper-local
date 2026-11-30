@@ -59,6 +59,17 @@ def fake_platform_modules(**app_attrs) -> dict:
     return modules
 
 
+# Imports a module under whisper_key.ui (which needs tkinter), skipping the
+# test where tkinter itself is missing.
+def ui_module(test, name):
+    import importlib
+    try:
+        import tkinter  # noqa: F401
+    except ImportError:
+        test.skipTest('tkinter not installed')
+    return importlib.import_module(f'whisper_key.ui.{name}')
+
+
 # For the rest of `test`: patch sys.modules with `fakes` and drop the app's own
 # modules so they re-import against them. Everything (including the attributes
 # the re-imports bind on the whisper_key package) is restored afterwards, so
@@ -758,10 +769,27 @@ class TranscriptLogTests(unittest.TestCase):
         self.assertEqual(len(entries), 0)
 
 
-class SettingsUiModuleTests(unittest.TestCase):
-    def test_module_importable(self):
-        from whisper_key import settings_ui
-        self.assertTrue(hasattr(settings_ui, 'run_settings_window'))
+class HubModuleTests(unittest.TestCase):
+    # Every sidebar entry has a page module with a Page class and a title.
+    def test_every_page_is_importable(self):
+        hub = ui_module(self, 'hub')
+        self.assertTrue(callable(hub.open_hub))
+        from whisper_key.ui.icons import ICONS
+        for key, label, icon, module in hub.PAGES + hub.FOOTER_PAGES:
+            page = ui_module(self, f'pages.{module}')
+            self.assertTrue(page.Page.title, key)
+            self.assertIn(icon, ICONS, f'{key} uses a missing icon')
+
+    def test_cli_and_tray_open_hub_pages(self):
+        main = (ROOT / 'src' / 'whisper_key' / 'main.py').read_text(encoding='utf-8')
+        self.assertIn('open_hub(hub_page)', main)
+        tray = (ROOT / 'src' / 'whisper_key' / 'system_tray.py').read_text(encoding='utf-8')
+        for page in ('notes', 'transcribe', 'settings', 'history', 'shortcuts'):
+            self.assertIn(f"_open_hub('{page}')", tray)
+
+    def test_old_windows_are_gone(self):
+        for name in ('settings_ui', 'history_window', 'cheat_sheet', 'ui_theme'):
+            self.assertFalse((ROOT / 'src' / 'whisper_key' / f'{name}.py').exists(), name)
 
 
 class ModelTransferTests(unittest.TestCase):
@@ -1160,7 +1188,7 @@ class SettingsResetTests(unittest.TestCase):
     def test_reset_preserves_hotwords(self):
         import tempfile, os
         from ruamel.yaml import YAML
-        from whisper_key.settings_ui import reset_settings_preserving_hotwords
+        reset_settings_preserving_hotwords = ui_module(self, 'pages.settings').reset_settings_preserving_hotwords
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, 'user_settings.yaml')
             with open(path, 'w', encoding='utf-8') as f:
@@ -1178,19 +1206,13 @@ class SettingsResetTests(unittest.TestCase):
     def test_reset_with_no_hotwords_removes_file(self):
         import tempfile, os
         from ruamel.yaml import YAML
-        from whisper_key.settings_ui import reset_settings_preserving_hotwords
+        reset_settings_preserving_hotwords = ui_module(self, 'pages.settings').reset_settings_preserving_hotwords
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, 'user_settings.yaml')
             with open(path, 'w', encoding='utf-8') as f:
                 YAML().dump({'clipboard': {'auto_paste': False}}, f)
             self.assertEqual(reset_settings_preserving_hotwords(path), [])
             self.assertFalse(os.path.exists(path))  # clean wipe when nothing to keep
-
-
-class HistoryWindowModuleTests(unittest.TestCase):
-    def test_module_importable(self):
-        from whisper_key import history_window
-        self.assertTrue(hasattr(history_window, 'show_history'))
 
 
 class ReleaseWorkflowTests(unittest.TestCase):
@@ -1253,10 +1275,17 @@ class FirstRunTests(unittest.TestCase):
         self.assertTrue(hasattr(first_run, 'show_welcome_window'))
 
 
-class CheatSheetTests(unittest.TestCase):
-    def test_module_importable(self):
-        from whisper_key import cheat_sheet
-        self.assertTrue(hasattr(cheat_sheet, 'show_cheat_sheet'))
+class ShortcutsPageTests(unittest.TestCase):
+    def test_rows_follow_the_configured_hotkeys(self):
+        shortcuts = ui_module(self, 'pages.shortcuts')
+        rows = shortcuts.hotkey_rows({'recording_hotkey': 'ctrl+win', 'stop_key': 'ctrl',
+                                      'mouse_button': 'x2', 'double_tap_to_lock': True},
+                                     [{'name': 'polish', 'hotkey': 'win+alt+1', 'prompt': 'Fix it'}])
+        labels = [r[1] for r in rows]
+        self.assertEqual(labels[:3], ['Record', 'Record with the mouse', 'Stop and paste'])
+        self.assertIn('Double-tap', rows[0][3])
+        self.assertEqual(rows[-1][:3], ('AI transforms', 'Polish', 'win+alt+1'))
+        self.assertNotIn('Pause all hotkeys', labels, 'unset hotkeys are left out')
 
 
 class BundleLogsTests(unittest.TestCase):
@@ -1830,14 +1859,18 @@ class ReviewFixTests(unittest.TestCase):
         self.assertFalse(_is_newer("1.2", "1.2.0"))           # padded equal
         self.assertTrue(_is_newer("v1.3.0", "1.2.9"))         # leading v tolerated
 
-    # settings_ui._coerce must keep free-text settings as strings even when numeric-looking.
+    # The Settings page coerces by the control's declared type, never by
+    # guessing from the text: a prompt of "2024" must stay a string.
     def test_coerce_is_type_aware(self):
-        from whisper_key.settings_ui import _coerce
-        sentinel = object()  # not a BooleanVar
-        self.assertEqual(_coerce(sentinel, "2024", "whisper.initial_prompt"), "2024")
-        self.assertEqual(_coerce(sentinel, "3", "postprocess.ollama.model"), "3")
-        self.assertEqual(_coerce(sentinel, "5", "whisper.beam_size"), 5)
-        self.assertAlmostEqual(_coerce(sentinel, "0.75", "audio.noise_suppression.strength"), 0.75)
+        coerce = ui_module(self, 'pages.settings').coerce
+        self.assertEqual(coerce('whisper.initial_prompt', 'text', '2024'), '2024')
+        self.assertEqual(coerce('postprocess.ollama.model', 'text', '3'), '3')
+        self.assertEqual(coerce('whisper.beam_size', 'number', '5'), 5)
+        self.assertAlmostEqual(coerce('postprocess.ollama.timeout', 'number', '0.75'), 0.75)
+        self.assertIsNone(coerce('history.retention_days', 'numberblank', ' '))
+        self.assertEqual(coerce('hotkey.recording_hotkey', 'mono', 'Ctrl + Win'), 'ctrl+win')
+        with self.assertRaises(ValueError):
+            coerce('whisper.beam_size', 'number', 'five')
 
     # autostart.toggle returns the achieved state (macOS path, temp plist).
     def test_autostart_toggle_returns_state(self):
@@ -2506,26 +2539,15 @@ class UserReportedSeptemberTests(unittest.TestCase):
         self.assertEqual(postprocess('one    two', {'strip_filler_words': True}), 'one two')
 
     # --- #10: --history killed its own window ---
-    def test_window_launchers_return_their_thread(self):
-        # main.py waits on this thread. Returning None again would restore the
-        # bug: the window lives on a daemon thread and sys.exit kills it.
-        import inspect
-        for module, func in (('history_window', 'show_history'),
-                             ('cheat_sheet', 'show_cheat_sheet')):
-            try:
-                mod = __import__('whisper_key.' + module, fromlist=[func])
-            except Exception:
-                self.skipTest(module + ' not importable on this platform')
-            source = inspect.getsource(getattr(mod, func))
-            self.assertIn('return thread', source,
-                          func + ' must return its thread so the CLI can join it (issue #10)')
-
-    def test_history_cli_joins_instead_of_sleeping(self):
+    # The window now runs on the CLI's own main thread and returns only when
+    # it closes, so there is no daemon thread for sys.exit to kill.
+    def test_history_cli_blocks_until_the_window_closes(self):
         source = (ROOT / 'src' / 'whisper_key' / 'main.py').read_text(encoding='utf-8')
-        block = source[source.index('if args.history:'):source.index('if args.enable_autostart:')]
-        self.assertIn('.join()', block)
-        self.assertNotIn('time.sleep(0.5)', block,
-                         'sleeping then exiting kills the daemon window (issue #10)')
+        block = source[source.index('hub_page = '):source.index('if args.transcribe:')]
+        self.assertIn('sys.exit(open_hub(hub_page))', block)
+        hub = (ROOT / 'src' / 'whisper_key' / 'ui' / 'hub.py').read_text(encoding='utf-8')
+        self.assertIn('Hub(page).run()', hub)
+        self.assertNotIn('daemon=True', hub[hub.index('def open_hub'):hub.index('class Hub')])
 
     # --- #12: clipboard-free dictation leaked to the clipboard ---
     def _clipboard(self, method, also_copy):
@@ -2949,75 +2971,58 @@ class UserReportedLateSeptemberTests(unittest.TestCase):
                 self.assertTrue(done.wait(2))
         self.assertEqual(seen, [True, False])
 
-    # A just-enough tkinter for the welcome window. mainloop() models the real
-    # one: it only returns once quit() has been called, because with the macOS
-    # preload root alive, destroy() alone never ends it.
-    def _run_welcome_with_fake_tk(self, drive, shutdown_event=None, text_class=None):
-        import types
+    # Runs the real welcome window with mainloop() replaced by `drive(root)`.
+    # The stand-in mainloop models the real one: it only returns once quit()
+    # has been called, because with the macOS preload root alive, destroy()
+    # alone never ends it. quit/destroy are recorded so the order is checked.
+    def _run_welcome(self, drive, shutdown_event=None):
         import unittest.mock as mock
+        try:
+            import PIL  # noqa: F401  (the kit draws with Pillow, an app dependency)
+            import tkinter
+            probe = tkinter.Tk()
+            probe.destroy()
+        except Exception as e:
+            self.skipTest(f'no usable Tk or Pillow here: {e}')
         calls = []
+        real_destroy = tkinter.Tk.destroy
 
-        class Widget:
-            def __init__(self, *args, **kwargs):
-                pass
+        def mainloop(root, n=0):
+            calls.append('mainloop')
+            drive(root)
+            if 'quit' not in calls:
+                raise AssertionError('mainloop() would never return: quit() was not called')
+            calls.append('mainloop returned')
 
-            def __getattr__(self, name):
-                return lambda *args, **kwargs: None
-
-        # Only a variable owned by the window sees its checkbox's tick. Real
-        # tkinter puts a variable with no master on the process's first root.
-        class BooleanVar(Widget):
-            def __init__(self, master=None, value=False):
-                self.value = value
-                if master is not None:
-                    master.variables.append(self)
-
-            def get(self):
-                return self.value
-
-        class Tk(Widget):
-            def __init__(self):
-                self.after_callbacks = []
-                self.close_handler = None
-                self.variables = []
-
-            def protocol(self, name, handler):
-                self.close_handler = handler
-
-            def after(self, ms, callback, *args):
-                self.after_callbacks.append(lambda: callback(*args))
-
-            def quit(self):
-                calls.append('quit')
-
-            # Real destroy() deletes the Tcl commands behind the window's
-            # callbacks, which drops their references to it.
-            def destroy(self):
-                calls.append('destroy')
-                self.after_callbacks.clear()
-                self.close_handler = None
-
-            def mainloop(self):
-                calls.append('mainloop')
-                drive(self)
-                if 'quit' not in calls:
-                    raise AssertionError('mainloop() would never return: quit() was not called')
-                calls.append('mainloop returned')
-
-        tkinter = types.ModuleType('tkinter')
-        tkinter.Tk = Tk
-        tkinter.Frame = tkinter.Label = tkinter.Button = tkinter.Checkbutton = Widget
-        tkinter.Text = text_class or Widget
-        tkinter.BooleanVar = BooleanVar
+        def destroy(root):
+            calls.append('destroy')
+            real_destroy(root)
         on_close = mock.Mock()
         from whisper_key import first_run
-        with mock.patch.dict(sys.modules, {'tkinter': tkinter}), \
+        with mock.patch.object(tkinter.Misc, 'mainloop', mainloop), \
+             mock.patch.object(tkinter.Misc, 'quit', lambda root: calls.append('quit')), \
+             mock.patch.object(tkinter.Tk, 'destroy', destroy), \
              mock.patch.object(first_run, 'mark_first_run_complete') as mark:
             first_run._run_welcome(on_close, 'CTRL+WIN', shutdown_event)
         return calls, on_close, mark
 
+    # Presses the window's close button, i.e. runs its WM_DELETE_WINDOW handler.
+    @staticmethod
+    def _close(root):
+        root.tk.call(root.protocol('WM_DELETE_WINDOW'))
+
+    @staticmethod
+    def _widgets(root, kind):
+        found, stack = [], [root]
+        while stack:
+            widget = stack.pop()
+            if isinstance(widget, kind):
+                found.append(widget)
+            stack.extend(widget.winfo_children())
+        return found
+
     def test_welcome_dismissal_quits_before_destroying(self):
-        calls, on_close, mark = self._run_welcome_with_fake_tk(lambda root: root.close_handler())
+        calls, on_close, mark = self._run_welcome(self._close)
         self.assertEqual(calls, ['mainloop', 'quit', 'mainloop returned', 'destroy'])
         mark.assert_called_once()
         on_close.assert_called_once()
@@ -3025,39 +3030,31 @@ class UserReportedLateSeptemberTests(unittest.TestCase):
     # The welcome window has a box to dictate into right away, so the first
     # launch proves the hotkey, the mic and the paste before it closes.
     def test_welcome_offers_a_box_to_try_dictation_in(self):
+        import tkinter
         boxes = []
 
-        class Text:
-            def __init__(self, *args, **kwargs):
-                self.inserted = []
-                self.bound = []
-                boxes.append(self)
-
-            def insert(self, index, text):
-                self.inserted.append(text)
-
-            def bind(self, sequence, handler, add=None):
-                self.bound.append(sequence)
-
-            def __getattr__(self, name):
-                return lambda *args, **kwargs: None
-
-        self._run_welcome_with_fake_tk(lambda root: root.close_handler(), text_class=Text)
+        def look_then_close(root):
+            boxes.extend(self._widgets(root, tkinter.Text))
+            hint = boxes[0].get('1.0', 'end')
+            self.assertIn('CTRL+WIN', hint, 'the hint names the actual recording hotkey')
+            self.assertIn('<<Paste>>', boxes[0].bind(),
+                          'the hint must clear on paste, or the dictation lands after it')
+            self._close(root)
+        self._run_welcome(look_then_close)
         self.assertEqual(len(boxes), 1, 'exactly one try-it box')
-        hint = ''.join(boxes[0].inserted)
-        self.assertIn('CTRL+WIN', hint, 'the hint names the actual recording hotkey')
-        self.assertIn('<<Paste>>', boxes[0].bound,
-                      'the hint must clear on paste, or the dictation lands after it')
 
     def test_welcome_closes_on_shutdown_without_counting_as_dismissed(self):
         import threading
+        import time
         event = threading.Event()
 
         def drive(root):
             event.set()  # SIGTERM arrives while the window is open
-            for callback in list(root.after_callbacks):
-                callback()
-        calls, on_close, mark = self._run_welcome_with_fake_tk(drive, shutdown_event=event)
+            deadline = time.time() + 3
+            while time.time() < deadline:
+                root.update()   # lets the shutdown poll run
+                time.sleep(0.05)
+        calls, on_close, mark = self._run_welcome(drive, shutdown_event=event)
         self.assertIn('quit', calls)
         self.assertEqual(calls[-1], 'destroy')
         mark.assert_not_called()
@@ -3072,14 +3069,16 @@ class UserReportedLateSeptemberTests(unittest.TestCase):
     # --- #17: the welcome window's "start on login" box did nothing on macOS ---
     def test_welcome_autostart_tick_enables_autostart(self):
         import unittest.mock as mock
+        from whisper_key.ui.kit import Toggle
 
         def tick_then_dismiss(root):
-            for variable in root.variables:
-                variable.value = True  # what clicking the Checkbutton does
-            root.close_handler()
+            toggles = self._widgets(root, Toggle)
+            self.assertEqual(len(toggles), 1)
+            toggles[0].flip()   # what clicking the switch does
+            self._close(root)
         with mock.patch('whisper_key.autostart.is_supported', return_value=True), \
              mock.patch('whisper_key.autostart.enable') as enable:
-            self._run_welcome_with_fake_tk(tick_then_dismiss)
+            self._run_welcome(tick_then_dismiss)
         enable.assert_called_once()
 
     # --- #14 follow-through: every other Tk window on macOS ---
@@ -3088,7 +3087,7 @@ class UserReportedLateSeptemberTests(unittest.TestCase):
         from whisper_key import window_launcher
         with mock.patch('whisper_key.utils.tk_requires_main_thread', return_value=False), \
              mock.patch.object(window_launcher.subprocess, 'Popen') as popen:
-            self.assertFalse(window_launcher.open_in_child_process('cheat-sheet'))
+            self.assertFalse(window_launcher.open_in_child_process('add-word'))
         popen.assert_not_called()
 
     def test_macos_windows_open_in_a_child_with_the_payload_on_stdin(self):
@@ -3119,9 +3118,7 @@ class UserReportedLateSeptemberTests(unittest.TestCase):
         import io
         import unittest.mock as mock
         from whisper_key import window_launcher
-        for name, target in (('cheat-sheet', 'whisper_key.cheat_sheet.show_cheat_sheet'),
-                             ('add-word', 'whisper_key.dictionary.show_add_word_dialog'),
-                             ('history', 'whisper_key.history_window.show_history')):
+        for name, target in (('add-word', 'whisper_key.dictionary.show_add_word_dialog'),):
             with mock.patch(target) as show:
                 self.assertEqual(window_launcher.run_window(name, io.StringIO('')), 0)
             self.assertTrue(show.call_args.kwargs.get('blocking'), name + ' must run blocking')
@@ -3167,11 +3164,12 @@ class UserReportedLateSeptemberTests(unittest.TestCase):
 
         def dismiss(root):
             roots.append(weakref.ref(root))
-            root.close_handler()
+            self._close(root)
         gc_was_enabled = gc.isenabled()
+        gc.collect()
         gc.disable()
         try:
-            self._run_welcome_with_fake_tk(dismiss, shutdown_event=threading.Event())
+            self._run_welcome(dismiss, shutdown_event=threading.Event())
             self.assertIsNone(roots[0](), 'a reference cycle is keeping the closed window alive')
         finally:
             if gc_was_enabled:
@@ -3645,11 +3643,10 @@ class ReleaseReviewFixTests(unittest.TestCase):
                         'a boosted noise floor would defeat the anti-hallucination trims')
 
     def test_settings_window_tolerates_non_mapping_sections(self):
-        source = (ROOT / 'src' / 'whisper_key' / 'settings_ui.py').read_text(encoding='utf-8')
-        self.assertIn("wm = wm if isinstance(wm, dict) else {}", source)
-        # The Settings window no longer reads `backtrack` itself (the cleanup
-        # level covers it), so there is nothing left there to guard.
-        self.assertNotIn("bt.get('enabled'", source)
+        get_value = ui_module(self, 'pages.settings').get_value
+        config = {'audio': {'whisper_mode': 'yes'}, 'postprocess': None}
+        self.assertFalse(get_value(config, 'audio.whisper_mode.enabled', False))
+        self.assertEqual(get_value(config, 'postprocess.ollama.model', 'x'), 'x')
 
     def test_bad_numeric_hotkey_setting_falls_back(self):
         source = (ROOT / 'src' / 'whisper_key' / 'main.py').read_text(encoding='utf-8')
@@ -4315,11 +4312,12 @@ class OctoberReviewTests(unittest.TestCase):
                          'I like it, you know, a lot')
 
     def test_settings_window_offers_the_level_not_the_pinning_toggles(self):
-        ui = self._source('settings_ui.py')
-        self.assertIn("'postprocess.cleanup'", ui)
+        self.assertIn("'postprocess.cleanup'", self._source('ui/pages/style.py'))
+        settings = ui_module(self, 'pages.settings')
+        paths = {row[0] for _, rows in settings.SECTIONS for row in rows}
         for pinned in ('postprocess.strip_filler_words', 'postprocess.voice_editing',
                        'postprocess.backtrack.enabled', 'postprocess.smart_formatting.times'):
-            self.assertNotIn(f"'{pinned}'", ui, f'a checkbox for {pinned} would pin it')
+            self.assertNotIn(pinned, paths, f'a toggle for {pinned} would pin it')
 
     # --- history retention ---
     def _journal(self, tmp, entries):
@@ -4375,8 +4373,9 @@ class OctoberReviewTests(unittest.TestCase):
     def test_tray_offers_pause_and_opens_tk_windows_without_a_console(self):
         tray = self._source('system_tray.py')
         self.assertIn('"Pause hotkeys"', tray)
-        self.assertIn("self._run_module_in_window('--settings', windowless=True)", tray)
-        self.assertIn("self._run_module_in_window('--history', windowless=True)", tray)
+        self.assertIn("self._run_module_in_window(['--hub', page], windowless=True)", tray)
+        self.assertIn("_open_hub('settings')", tray)
+        self.assertIn("_open_hub('history')", tray)
         self.assertIn('build_relaunch_command', tray,
                       'the tray must relaunch the way autostart and Restart do')
         self.assertIn('"Microphone"', tray)
@@ -4499,18 +4498,13 @@ class OctoberReviewTests(unittest.TestCase):
         self.assertEqual(_redact('file:///C:/Users/rohit/.cache/x'), 'file:///C:/Users/<USER>/.cache/x')
         self.assertEqual(_redact(r'C:\Users\rohit\AppData'), r'C:\Users\<USER>\AppData')
 
-    def test_settings_styles_the_readonly_combobox_state(self):
-        ui = self._source('settings_ui.py')
-        self.assertIn("fieldbackground=[('readonly', BG2)", ui)
-        self.assertIn("foreground=[('readonly', FG)", ui)
-
-    def test_cheat_sheet_is_wide_enough_for_its_descriptions(self):
-        import re
-        src = self._source('cheat_sheet.py')
-        width = int(re.search(r'root\.geometry\("(\d+)x', src).group(1))
-        wrap = int(re.search(r'wraplength=(\d+)', src).group(1))
-        # label column (~190) + widest badge (~150) + padding (40) + the wrap.
-        self.assertGreaterEqual(width, 190 + 150 + 40 + wrap)
+    # Help text wraps to the width it gets, so nothing is cut off on the right
+    # whatever the window size (the old cheat sheet clipped its descriptions).
+    def test_page_rows_wrap_to_their_width(self):
+        hub = self._source('ui/hub.py')
+        row = hub[hub.index('    def row('):hub.index('    def empty_state(')]
+        self.assertIn('wrap=True', row)
+        self.assertNotIn('wraplength=', row)
 
     # --- stutter removal runs on everyone now: it must keep real doubles ---
     def test_stutter_removal_keeps_emphasis_and_names(self):
@@ -4792,13 +4786,10 @@ class WisprOctoberFeatureTests(unittest.TestCase):
             root = tk.Tk(); root.withdraw()
         except Exception as e:
             self.skipTest(f'no Tk: {e}')
-        try:
-            from whisper_key.settings_ui import _coerce
-            var = tk.StringVar(master=root, value='en, fr')
-            self.assertEqual(_coerce(var, 'en, fr', 'whisper.languages'), ['en', 'fr'])
-            self.assertEqual(_coerce(var, '', 'whisper.languages'), [])
-        finally:
-            root.destroy()
+        root.destroy()
+        coerce = ui_module(self, 'pages.settings').coerce
+        self.assertEqual(coerce('whisper.languages', 'list', 'en, fr'), ['en', 'fr'])
+        self.assertEqual(coerce('whisper.languages', 'list', ''), [])
 
     def test_whisper_cpp_engine_mirrors_the_language_api(self):
         src = (ROOT / 'src' / 'whisper_key' / 'whisper_engine_cpp.py').read_text(encoding='utf-8')
@@ -5000,15 +4991,13 @@ class MouseFlowAndThemeTests(unittest.TestCase):
             root = tk.Tk(); root.withdraw()
         except Exception as e:
             self.skipTest(f'no Tk: {e}')
-        try:
-            from whisper_key.settings_ui import _coerce, _MOUSE_OFF
-            var = tk.StringVar(master=root)
-            self.assertEqual(_coerce(var, _MOUSE_OFF, 'hotkey.mouse_button'), '')
-            self.assertEqual(_coerce(var, 'x2', 'hotkey.mouse_button'), 'x2')
-            self.assertIs(_coerce(var, 'false', 'notifications.silent_microphone'), False)
-            self.assertEqual(_coerce(var, 'auto', 'notifications.silent_microphone'), 'auto')
-        finally:
-            root.destroy()
+        root.destroy()
+        settings = ui_module(self, 'pages.settings')
+        self.assertEqual(settings.coerce('hotkey.mouse_button', 'select', settings.MOUSE_OFF), '')
+        self.assertEqual(settings.coerce('hotkey.mouse_button', 'select', 'x2'), 'x2')
+        options = dict(next(row[4] for _, rows in settings.SECTIONS for row in rows
+                            if row[0] == 'notifications.silent_microphone'))
+        self.assertEqual(set(options), {'auto', True, False}, 'saves real booleans, not strings')
 
     def test_platform_modules_mirror_the_mouse_api(self):
         for os_name in ('windows', 'macos'):
@@ -5148,46 +5137,39 @@ class MouseFlowAndThemeTests(unittest.TestCase):
             self.assertEqual(config['notifications']['silent_microphone'], expected)
 
     # ── Light / dark / system theme ─────────────────────────────────────────
-    def _theme(self, resolved):
-        import unittest.mock as mock
-        from whisper_key import ui_theme
-        patcher = mock.patch.object(ui_theme, '_resolved', resolved)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        return ui_theme
-
-    def test_dark_is_unchanged_and_light_maps_every_palette_colour(self):
-        theme = self._theme('dark')
-        self.assertEqual(theme.c('#0d1117'), '#0d1117')
-        theme = self._theme('light')
-        self.assertEqual(theme.c('#0d1117'), '#ffffff')
-        self.assertEqual(theme.c('#C9D1D9'), '#1f2328', 'case-insensitive')
-        self.assertEqual(theme.c('#123456'), '#123456', 'unknown colours pass through')
+    def test_both_themes_define_the_same_roles(self):
+        from whisper_key.ui import theme
+        self.assertEqual(set(theme.DARK), set(theme.LIGHT))
+        self.assertEqual(theme.palette('dark'), theme.DARK)
+        self.assertEqual(theme.palette('light'), theme.LIGHT)
+        theme.palette('dark')['bg'] = 'changed'
+        self.assertNotEqual(theme.DARK['bg'], 'changed', 'callers get a copy')
 
     def test_system_follows_the_os(self):
         import unittest.mock as mock
-        from whisper_key import ui_theme
-        with mock.patch.object(ui_theme, 'system_prefers_dark', return_value=True):
-            self.assertEqual(ui_theme.resolve('system'), 'dark')
-        with mock.patch.object(ui_theme, 'system_prefers_dark', return_value=False):
-            self.assertEqual(ui_theme.resolve('system'), 'light')
-        self.assertEqual(ui_theme.resolve('light'), 'light')
+        from whisper_key.ui import theme
+        with mock.patch.object(theme, 'system_prefers_dark', return_value=True):
+            self.assertEqual(theme.resolve('system'), 'dark')
+        with mock.patch.object(theme, 'system_prefers_dark', return_value=False):
+            self.assertEqual(theme.resolve('system'), 'light')
+        self.assertEqual(theme.resolve('light'), 'light')
 
     def test_theme_is_read_from_the_users_settings(self):
         import tempfile
         import unittest.mock as mock
-        from whisper_key import ui_theme
+        from whisper_key.ui import theme
         with tempfile.TemporaryDirectory() as folder:
             with mock.patch('whisper_key.utils.get_user_app_data_path', return_value=folder):
-                self.assertEqual(ui_theme.configured_theme(), 'system', 'no file yet')
+                self.assertEqual(theme.configured_theme(), 'system', 'no file yet')
                 Path(folder, 'user_settings.yaml').write_text('ui:' + LF + '  theme: Light' + LF, encoding='utf-8')
-                self.assertEqual(ui_theme.configured_theme(), 'light')
+                self.assertEqual(theme.configured_theme(), 'light')
                 Path(folder, 'user_settings.yaml').write_text('ui:' + LF + '  theme: neon' + LF, encoding='utf-8')
-                self.assertEqual(ui_theme.configured_theme(), 'system')
+                self.assertEqual(theme.configured_theme(), 'system')
 
-    # WCAG contrast: body text 4.5:1, dimmed hints at least 4.5:1 on the window
-    # and on panels, in both themes.
+    # WCAG AA (4.5:1) for every text role people need to read, in both themes.
     def test_both_palettes_are_readable(self):
+        from whisper_key.ui import theme
+
         def luminance(hex_colour):
             channels = [int(hex_colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
             linear = [ch / 12.92 if ch <= 0.03928 else ((ch + 0.055) / 1.055) ** 2.4 for ch in channels]
@@ -5196,25 +5178,184 @@ class MouseFlowAndThemeTests(unittest.TestCase):
         def contrast(a, b):
             high, low = sorted((luminance(a), luminance(b)), reverse=True)
             return (high + 0.05) / (low + 0.05)
-        for resolved in ('dark', 'light'):
-            theme = self._theme(resolved)
-            for fg, bg in (('#c9d1d9', '#0d1117'), ('#c9d1d9', '#161b22'),
-                           ('#8b949e', '#0d1117'), ('#7d8590', '#161b22')):
-                ratio = contrast(theme.c(fg), theme.c(bg))
-                self.assertGreaterEqual(ratio, 4.5, f'{resolved}: {fg} on {bg} = {ratio:.2f}')
+        for name in ('dark', 'light'):
+            p = theme.palette(name)
+            pairs = (('text', 'bg'), ('text', 'surface'), ('text', 'sidebar'), ('text', 'field'),
+                     ('text_muted', 'bg'), ('text_muted', 'surface'), ('text_muted', 'sidebar'),
+                     ('accent_text', 'accent'), ('accent_strong', 'accent_soft'),
+                     ('accent_strong', 'surface'), ('danger', 'danger_soft'))
+            pairs += ((('bg', 'danger'),) if name == 'dark' else (('accent_text', 'danger'),))
+            for fg, bg in pairs:
+                ratio = contrast(p[fg], p[bg])
+                self.assertGreaterEqual(ratio, 4.5, f'{name}: {fg} on {bg} = {ratio:.2f}')
 
-    def test_themed_windows_have_no_raw_colours_left(self):
+    # Windows take colours from the palette, so the two themes can't drift.
+    def test_windows_have_no_raw_colours(self):
         import re
-        for module in ('first_run', 'settings_ui', 'history_window', 'cheat_sheet',
-                       'fallback_window', 'dictionary'):
-            src = (ROOT / 'src' / 'whisper_key' / f'{module}.py').read_text(encoding='utf-8')
-            self.assertIn('from .ui_theme import c as _c', src, module)
-            raw = [m.group(0) for m in re.finditer(r"(?<!_c\()'#[0-9a-fA-F]{6}'", src)]
-            self.assertEqual(raw, [], f'{module} has unthemed colours')
+        files = list((ROOT / 'src' / 'whisper_key' / 'ui' / 'pages').glob('*.py'))
+        files += [ROOT / 'src' / 'whisper_key' / f'{m}.py' for m in ('first_run', 'fallback_window', 'dictionary')]
+        files += [ROOT / 'src' / 'whisper_key' / 'ui' / f'{m}.py' for m in ('hub', 'kit')]
+        for path in files:
+            src = path.read_text(encoding='utf-8')
+            raw = [m.group(0) for m in re.finditer(r"'#[0-9a-fA-F]{6}'", src)]
+            allowed = ["'#ffffff'"] if path.name == 'kit.py' else []   # the toggle's white knob
+            self.assertEqual([r for r in raw if r not in allowed], [], f'{path.name} has unthemed colours')
+
+    # ── Hub pages: the logic behind them ─────────────────────────────────────
+    def test_history_groups_and_filters(self):
+        import datetime
+        history = ui_module(self, 'pages.history')
+        today = datetime.date(2026, 11, 30)
+        self.assertEqual(history.day_label(today, today), 'Today')
+        self.assertEqual(history.day_label(datetime.date(2026, 11, 29), today), 'Yesterday')
+        self.assertEqual(history.day_label(datetime.date(2026, 11, 27), today), 'Friday')
+        self.assertEqual(history.day_label(datetime.date(2026, 10, 3), today), 'Sat, Oct 3, 2026')
+        entries = [{'text': 'Ship the build', 'app': 'slack.exe'}, {'text': 'lunch?', 'app': 'teams.exe'}]
+        self.assertEqual(len(history.filter_entries(entries, 'SHIP')), 1)
+        self.assertEqual(len(history.filter_entries(entries, 'teams')), 1, 'app names are searchable')
+        self.assertEqual(len(history.filter_entries(entries, '  ')), 2)
+        exported = history.export_text([{'timestamp': '2026-11-30T09:15:00', 'text': 'Hi', 'app': ''}], True)
+        self.assertIn('**2026-11-30 09:15**', exported)
+
+    def test_snippet_list_editing(self):
+        snippets = ui_module(self, 'pages.snippets')
+        current = [{'trigger': 'my email', 'expansion': 'a@b.c'}]
+        updated = snippets.with_snippet(current, '  My   Email ', 'new@b.c')
+        self.assertEqual(updated, [{'trigger': 'my email', 'expansion': 'new@b.c'}], 'same trigger replaces')
+        self.assertIsNone(snippets.with_snippet(current, 'x', '   '))
+        self.assertEqual(snippets.without_snippet(updated, 'MY EMAIL'), [])
+
+    # Every Settings row must name a real setting: ConfigManager silently
+    # ignores unknown keys, so a typo would make a control that saves nothing.
+    def test_every_settings_row_is_a_real_setting(self):
+        from ruamel.yaml import YAML
+        settings = ui_module(self, 'pages.settings')
+        defaults = YAML(typ='safe').load((ROOT / 'src' / 'whisper_key' / 'config.defaults.yaml').read_text(encoding='utf-8'))
+        for _, rows in settings.SECTIONS:
+            for path, *_ in rows:
+                if path.startswith('_'):
+                    continue
+                node = defaults
+                for key in path.split('.'):
+                    self.assertIn(key, node, path)
+                    node = node[key]
+        self.assertFalse(settings.needs_restart('postprocess.cleanup'))
+        self.assertFalse(settings.needs_restart('ui.theme'))
+        self.assertTrue(settings.needs_restart('hotkey.recording_hotkey'))
+
+    def test_home_numbers_read_naturally(self):
+        import datetime
+        home = ui_module(self, 'pages.home')
+        self.assertEqual(home.greeting(datetime.datetime(2026, 1, 1, 9)), 'Good morning')
+        self.assertEqual(home.greeting(datetime.datetime(2026, 1, 1, 21)), 'Good evening')
+        self.assertEqual(home.compact_number(1234), '1,234')
+        self.assertEqual(home.compact_number(48200), '48.2k')
+        self.assertEqual(home.duration_label(45), '45 min')
+        self.assertEqual(home.duration_label(150), '2.5 h')
+
+    def test_stats_summary_for_the_dashboard(self):
+        import datetime
+        from whisper_key.stats import compute_summary
+        today = datetime.date(2026, 11, 30)
+        entries = [{'ts': '2026-11-29T10:00:00', 'chars': 500, 'duration_s': 30, 'app': 'slack.exe'},
+                   {'ts': '2026-11-30T10:00:00', 'chars': 250, 'duration_s': 15, 'app': 'slack.exe'}]
+        summary = compute_summary(40, entries=entries, today=today)
+        self.assertEqual(summary['words'], 150)
+        self.assertEqual(summary['streak'], 2)
+        self.assertEqual(len(summary['week']), 7)
+        self.assertEqual(summary['week'][-1], (today, 50))
+        self.assertEqual(summary['top_apps'][0], ('slack.exe', 2))
+        self.assertAlmostEqual(summary['avg_wpm'], 200.0)
+        self.assertEqual(compute_summary(40, entries=[], today=today)['avg_wpm'], 0.0)
+
+    def test_notes_store_round_trip(self):
+        import tempfile
+        import unittest.mock as mock
+        from whisper_key import notes
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch('whisper_key.notes.get_user_app_data_path', return_value=folder):
+            note_id = notes.new_note_id()
+            notes.save_note(note_id, '# Launch plan' + LF + LF + 'Ship Friday.')
+            listed = notes.list_notes()
+            self.assertEqual(listed[0]['title'], 'Launch plan')
+            self.assertEqual(notes.read_note(note_id), '# Launch plan' + LF + LF + 'Ship Friday.')
+            self.assertTrue(notes.delete_note(note_id))
+            self.assertEqual(notes.list_notes(), [])
+            self.assertTrue((Path(folder) / 'notes' / 'trash' / f'{note_id}.md').exists(),
+                            'deleting moves to trash, it never erases')
+            with self.assertRaises(ValueError):
+                notes.read_note('../user_settings')
+
+    def test_file_transcription_exports(self):
+        from whisper_key.file_transcription import Segment, render, is_supported_file
+        segments = [Segment(0.0, 2.5, ' Hello there. '), Segment(3661.2, 3663.0, 'Second line'),
+                    Segment(4.0, 4.5, '   ')]
+        self.assertEqual(render(segments, 'txt'), 'Hello there.' + LF + 'Second line' + LF)
+        srt = render(segments, 'srt')
+        self.assertIn('1' + LF + '00:00:00,000 --> 00:00:02,500' + LF + 'Hello there.', srt)
+        self.assertIn('01:01:01,200 --> 01:01:03,000', srt)
+        self.assertNotIn('3' + LF, srt, 'blank segments are skipped')
+        self.assertTrue(render(segments, 'vtt').startswith('WEBVTT'))
+        self.assertIn('00:00:00.000 --> 00:00:02.500', render(segments, 'vtt'))
+        self.assertIn('**[61:01]** Second line', render(segments, 'md', title='Call'))
+        self.assertTrue(is_supported_file('meeting.MP4'))
+        self.assertFalse(is_supported_file('notes.docx'))
+
+    def test_removing_a_correction(self):
+        import tempfile
+        import unittest.mock as mock
+        from whisper_key import corrections
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch('whisper_key.corrections.get_user_app_data_path', return_value=folder):
+            corrections.add_replacement('cooper netties', 'Kubernetes')
+            corrections.add_replacement('jason', 'JSON')
+            self.assertTrue(corrections.remove_replacement('Cooper Netties'))
+            self.assertEqual([r['from'] for r in corrections.list_replacements()], ['jason'])
+            self.assertFalse(corrections.remove_replacement('missing'))
+
+    # A cancelled recording of any real length stays recoverable through
+    # "Retry last dictation", so a slip of the finger loses nothing.
+    def test_cancelled_audio_is_kept_for_retry(self):
+        sm = WisprOctoberFeatureTests._state_manager(self)
+        sm.audio_recorder.get_audio_duration.return_value = 12.0
+        sm._last_audio = None
+        self.assertTrue(sm._keep_cancelled_audio('audio'))
+        self.assertEqual(sm._last_audio, 'audio')
+        sm.audio_recorder.get_audio_duration.return_value = 0.4
+        self.assertFalse(sm._keep_cancelled_audio('blip'), 'an accidental tap is not worth keeping')
+        self.assertFalse(sm._keep_cancelled_audio(None))
+
+    # Other threads must never call into Tk: the overlay queues work for its
+    # own thread (a cross-thread call froze the pill when another program
+    # asked it to repaint).
+    def test_overlay_never_calls_tk_from_other_threads(self):
+        import inspect
+        from whisper_key.level_overlay import LevelOverlay
+        overlay = LevelOverlay(level_provider=lambda: 0.0)
+        overlay.root = object()   # anything Tk-like would raise if touched
+        overlay._call(lambda: None)
+        self.assertEqual(overlay._queue.qsize(), 1)
+        for name in ('_call', 'shutdown'):
+            self.assertNotIn('.after(', inspect.getsource(getattr(LevelOverlay, name)), name)
+
+    def test_icons_and_brand_mark_render(self):
+        try:
+            from PIL import Image  # noqa: F401
+        except ImportError:
+            self.skipTest('Pillow not installed')
+        from whisper_key.ui.icons import ICONS, render
+        from whisper_key.ui.brand import render_mark
+        for name in ICONS:
+            image = render(name, 20, '#112233')
+            self.assertEqual(image.size, (20, 20), name)
+            self.assertGreater(image.getchannel('A').getextrema()[1], 0, f'{name} drew nothing')
+        for state in ('idle', 'recording', 'processing'):
+            self.assertEqual(render_mark(32, state).size, (32, 32))
 
     # ── The add-word dialog clipped its buttons at 150% scaling ─────────────
-    def test_add_word_dialog_sizes_to_its_content(self):
+    def test_add_word_dialog_uses_the_scaled_kit_window(self):
         src = (ROOT / 'src' / 'whisper_key' / 'dictionary.py').read_text(encoding='utf-8')
         body = src[src.index('def show_add_word_dialog'):]
-        self.assertNotIn('w, h = 380, 160', body)
-        self.assertIn('_size_and_center(root', body)
+        self.assertNotIn('w, h = 380, 160', body, 'fixed pixel sizes clipped at 150% scaling')
+        self.assertIn('new_window(', body)
+        self.assertIn('entry_var = tk.StringVar(master=root)', body)

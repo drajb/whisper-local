@@ -179,7 +179,7 @@ def show_add_word_dialog(on_added=None, blocking: bool = False):
         global _dialog_root
         try:
             import tkinter as tk
-            from .ui.kit import new_window, Button, Field
+            from .ui.kit import new_window, destroy_window, Button, Field
         except ImportError:
             logger.info("Tkinter unavailable for add-word dialog")
             return
@@ -220,12 +220,12 @@ def show_add_word_dialog(on_added=None, blocking: bool = False):
                 else:
                     status_var.set(f"“{word}” is already in your dictionary.")
 
+            # quit() here, destroy after mainloop returns, on this thread.
             def close(_=None):
                 global _dialog_root
                 with _dialog_lock:
                     _dialog_root = None
-                try: root.destroy()
-                except Exception: pass
+                root.quit()
 
             field = Field(outer, kit, entry_var, placeholder="e.g. Kubernetes", on_submit=commit)
             field.pack(fill='x')
@@ -240,6 +240,7 @@ def show_add_word_dialog(on_added=None, blocking: bool = False):
             root.protocol("WM_DELETE_WINDOW", close)
             root.bind('<Escape>', close)
             root.mainloop()
+            destroy_window(root)
         except Exception as e:
             logger.warning(f"Add-word dialog failed: {e}")
         finally:

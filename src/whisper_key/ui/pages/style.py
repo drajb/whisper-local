@@ -92,7 +92,7 @@ class Page(BasePage):
             b = card.body
             top = tk.Frame(b, bg=bg)
             top.pack(fill='x')
-            kit.label(top, name, 'heading', 'accent' if selected else 'text', bg=bg).pack(side='left')
+            kit.label(top, name, 'heading', 'accent_strong' if selected else 'text', bg=bg).pack(side='left')
             if selected:
                 tk.Label(top, image=kit.icon('check', 18, p['accent']), bg=bg).pack(side='right')
             kit.label(b, help_text, 'small', 'text_muted', bg=bg, wrap=True).pack(fill='x', pady=(kit.px(2), kit.px(10)))

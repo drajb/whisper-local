@@ -61,7 +61,32 @@ def new_window(title: str, size=(960, 680), min_size=None, resizable=True, cente
         root.minsize(kit.px(min_size[0]), kit.px(min_size[1]))
     root.resizable(resizable, resizable)
     kit.apply_window_chrome(root)
+    root.kit = kit   # so destroy_window() can find and release it
     return root, kit
+
+
+# Destroys a window AND frees everything the kit built for it, right now, on
+# this thread. Plain destroy() is not enough: kit widgets keep references to
+# their parts (a Card to its body, a Field to its entry), and those cycles hold
+# the kit, its images and the Tk interpreter until the garbage collector runs,
+# on whatever thread it happens to run on. Tcl aborts the process when an
+# interpreter is deleted off the thread that created it (issue #18, macOS).
+# Every window that runs inside the app process must close through here.
+def destroy_window(window):
+    widgets, stack = [], [window]
+    while stack:
+        widget = stack.pop()
+        widgets.append(widget)
+        stack.extend(list(getattr(widget, 'children', {}).values()))
+    kits = {id(k): k for k in (getattr(w, 'kit', None) for w in widgets) if k is not None}
+    try:
+        window.destroy()
+    except Exception:
+        pass
+    for kit in kits.values():
+        kit.release()
+    for widget in widgets:
+        widget.__dict__.clear()
 
 
 def _hex_rgb(color: str):
@@ -133,6 +158,12 @@ class Kit:
         self._families = _font_families(root)
         self._images = {}
         self._fonts = {}
+
+    # Drops the images, fonts and root this kit holds (see destroy_window).
+    def release(self):
+        self._images.clear()
+        self._fonts.clear()
+        self.root = None
 
     # Logical pixels -> device pixels.
     def px(self, n) -> int:
@@ -341,7 +372,7 @@ def _bg_of(widget):
         try:
             return widget.cget('background')
         except Exception:
-            return '#000000'
+            return theme.palette()['bg']
 
 
 # ── Widgets ──────────────────────────────────────────────────────────────────
@@ -394,8 +425,11 @@ class Button(tk.Canvas):
             'primary': (p['accent_hover'] if hot else p['accent'], None, p['accent_text']),
             'secondary': (p['surface_hover'] if hot else p['surface'], p['border_strong'] if hot else p['border'], p['text']),
             'ghost': (p['surface_hover'] if hot else _bg_of(self), None, p['text'] if hot else p['text_muted']),
-            'danger': (p['danger'] if hot else p['danger_soft'], None, p['accent_text'] if hot else p['danger']),
-            'soft': (p['accent_soft'], p['accent'] if hot else None, p['accent']),
+            # Hovered: solid red. Dark text on the dark theme's light red, white on the
+            # light theme's deep red, so the label stays readable either way.
+            'danger': (p['danger'] if hot else p['danger_soft'], None,
+                       (p['bg'] if self.kit.dark else p['accent_text']) if hot else p['danger']),
+            'soft': (p['accent_soft'], p['accent'] if hot else None, p['accent_strong']),
         }[self.variant]
 
     def _draw(self):

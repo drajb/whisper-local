@@ -80,7 +80,7 @@ def show_welcome_window(on_close=None, hotkey_label: str = "Ctrl+Win", shutdown_
 def _run_welcome(on_close, hotkey_label, shutdown_event=None):
     try:
         import tkinter as tk
-        from .ui.kit import new_window, Button, Toggle, Card
+        from .ui.kit import new_window, destroy_window, Button, Toggle, Card
     except ImportError:
         logger.warning("Tkinter unavailable — skipping welcome window")
         if on_close:
@@ -199,9 +199,6 @@ def _run_welcome(on_close, hotkey_label, shutdown_event=None):
     # destroy() alone leaves mainloop() blocked forever after "Got it", hanging
     # every first launch. quit() ends the loop regardless of other roots.
     root.mainloop()
-    try:
-        root.destroy()
-    except Exception:
-        pass
+    destroy_window(root)   # frees the interpreter here, on this thread (#18)
     if dismissed and on_close:
         on_close()

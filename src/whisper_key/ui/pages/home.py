@@ -179,6 +179,6 @@ class Page(BasePage):
         head = tk.Frame(b, bg=p['accent_soft'])
         head.pack(fill='x')
         tk.Label(head, image=kit.icon('sparkles', 16, p['accent']), bg=p['accent_soft']).pack(side='left')
-        kit.label(head, 'Tip', 'small_strong', 'accent', bg=p['accent_soft']).pack(side='left', padx=(kit.px(6), 0))
+        kit.label(head, 'Tip', 'small_strong', 'accent_strong', bg=p['accent_soft']).pack(side='left', padx=(kit.px(6), 0))
         kit.label(b, title, 'body_strong', bg=p['accent_soft']).pack(anchor='w', pady=(kit.px(8), kit.px(2)))
         kit.label(b, text, 'small', 'text_muted', bg=p['accent_soft'], wrap=True).pack(fill='x')

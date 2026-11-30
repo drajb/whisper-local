@@ -18,6 +18,8 @@ THEMES = ('system', 'dark', 'light')
 #   border / border_strong                           hairlines, control outlines
 #   text / text_muted / text_faint                   three levels of emphasis
 #   accent / accent_hover / accent_text / accent_soft  the one brand colour
+#   accent_strong                                    accent-coloured TEXT (meets
+#                                                    4.5:1 on surface and accent_soft)
 #   success / warning / danger (+ _soft fills)       status
 #   selection                                        selected text background
 DARK = {
@@ -35,6 +37,7 @@ DARK = {
     'accent_hover': '#7f6fff',
     'accent_text': '#ffffff',
     'accent_soft': '#25204a',
+    'accent_strong': '#a99cff',
     'success': '#3ccf7a',
     'success_soft': '#16301f',
     'warning': '#f2b544',
@@ -58,10 +61,11 @@ LIGHT = {
     'accent_hover': '#4a3aee',
     'accent_text': '#ffffff',
     'accent_soft': '#ecebff',
+    'accent_strong': '#4a3aee',
     'success': '#13814f',
     'success_soft': '#e2f5ea',
     'warning': '#a8680c',
-    'danger': '#d42f2f',
+    'danger': '#c42727',
     'danger_soft': '#fde9e9',
     'selection': '#d8d4ff',
 }

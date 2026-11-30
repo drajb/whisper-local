@@ -82,7 +82,7 @@ class FallbackWindow:
         try:
             import tkinter as tk
             import pyperclip
-            from .ui.kit import new_window, Button, Card, ThinScrollbar
+            from .ui.kit import new_window, destroy_window, Button, Card, ThinScrollbar
 
             root, kit = new_window("Whisper Local · Dictation captured", size=(WIDTH, 300),
                                    resizable=True)
@@ -149,11 +149,10 @@ class FallbackWindow:
                 except Exception as e:
                     status_var.set(f"Copy failed: {e}")
 
+            # quit() here, destroy after mainloop returns (destroy_window
+            # below), so the whole window is torn down on this thread.
             def _dismiss(_=None):
-                try:
-                    root.destroy()
-                except Exception:
-                    pass
+                root.quit()
 
             btn_copy = Button(button_row, kit, "Copy", _copy_again, variant='primary', icon='copy')
             btn_copy.pack(side='right')
@@ -170,7 +169,9 @@ class FallbackWindow:
                 except Exception:
                     pass
 
+            root.protocol("WM_DELETE_WINDOW", _dismiss)
             root.mainloop()
+            destroy_window(root)
         except Exception as e:
             logger.warning(f"Fallback window failed: {e}")
         finally:
