@@ -129,6 +129,7 @@ This is a **community tool**, not a product. There's no support SLA, no roadmap 
 - 📜 **Transcript history** — `whisper-local --history` opens a searchable log of everything you've dictated
 - 📖 **Vocabulary corrections** — map one canonical spelling to every way Whisper mishears it (`CAPEX: [cap x, copics]`), applied in a single pass with longest-match-wins
 - 🧠 **Self-improving accuracy** — from the history window, turn any misrecognition into a permanent correction ("Fix this everywhere…"), or let it mine your own history for names to add to your dictionary ("Suggest hotwords"). All offline; corrections apply on your next dictation, no restart
+- 🎞️ **Transcribe recordings** — `whisper-local --transcribe meeting.m4a` turns an audio or video file into plain text, Markdown or SRT/VTT subtitles. It runs offline on the model and backend you dictate with, and reads mp3, m4a, wav, mp4, mov and more without an ffmpeg install
 - 🔊 **System-audio capture** *(experimental)* — `whisper-local --transcribe-system` transcribes what you *hear* (meetings, videos), not just the mic (`pip install 'whisper-local[loopback]'`, Windows-first)
 - 🔔 **Opt-in update notifications** — daily GitHub release check, fully offline by default (`update_check.enabled: true` to opt in)
 - 🎚️ **Noise suppression** — spectral gating via `noisereduce`, off by default (`pip install 'whisper-local[noise]'`)
@@ -426,6 +427,8 @@ whisper-local --cheat-sheet        # Show your currently configured hotkeys
 whisper-local --selftest           # Run an automated self-test (mic, model, transcription)
 whisper-local --bundle-logs        # Create a redacted diagnostic zip for bug reports
 whisper-local --serve              # Run a local OpenAI-compatible Whisper API on :7777
+whisper-local --transcribe FILE    # Transcribe an audio/video file, writes FILE.txt next to it
+whisper-local --transcribe FILE --format srt --output subs.srt   # txt, md, srt or vtt
 whisper-local --enable-autostart   # Launch automatically at login (--disable-autostart to undo)
 whisper-local --test               # Run a separate test instance (own mutex)
 ```

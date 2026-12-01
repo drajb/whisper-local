@@ -31,6 +31,7 @@ from .config_manager import ConfigManager
 from .terminal_title import TerminalTitle
 from .instance_manager import cleanup_pid_file, guard_against_multiple_instances
 from .utils import get_user_app_data_path, get_version
+from .file_transcription import FORMATS
 # The audio, model, tray and hotkey stacks are imported inside the functions
 # that build them, not here. Most --flags never need them, and the model stack
 # (faster_whisper, ctranslate2) is the slowest import in the app, so --version,
@@ -324,30 +325,9 @@ def shutdown_app(hotkey_listener, state_manager, logger: logging.Logger):
     if state_manager:
         state_manager.shutdown()
 
-def main():
-    # Under pythonw.exe (windowless launch — autostart shortcuts, the pyapp .exe
-    # before it allocates a console, etc.) there is no console, so sys.stdout and
-    # sys.stderr are None and every print() in the app would raise AttributeError.
-    # Route them to a null sink; real diagnostics still go to app.log via the
-    # logging handlers configured in setup_logging().
-    if sys.stdout is None:
-        sys.stdout = open(os.devnull, 'w', encoding='utf-8', errors='replace')
-    else:
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-    if sys.stderr is None:
-        sys.stderr = open(os.devnull, 'w', encoding='utf-8', errors='replace')
-
-    # Opt-in spawn probe (set WHISPER_DEBUG_SPAWN=1) — records pid/ppid/interpreter
-    # at every main() entry so a duplicate-instance/relaunch can be diagnosed.
-    if os.environ.get('WHISPER_DEBUG_SPAWN'):
-        try:
-            import datetime as _dt
-            with open(os.path.join(get_user_app_data_path(), 'spawn-debug.log'), 'a', encoding='utf-8') as _f:
-                _f.write(f"{_dt.datetime.now().isoformat()} pid={os.getpid()} "
-                         f"ppid={os.getppid()} exe={sys.executable} argv={sys.argv}\n")
-        except Exception:
-            pass
-
+# The command-line interface, separate from main() so tests can parse
+# arguments without starting the app.
+def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
     parser.add_argument('--test', action='store_true', help='Run as separate test instance')
     parser.add_argument('--doctor', action='store_true', help='Run diagnostics and exit')
@@ -388,6 +368,43 @@ def main():
     parser.add_argument('--transcribe-system', metavar='SECONDS', nargs='?', const=10, type=int,
                         help='Transcribe N seconds of system audio / loopback (default 10). '
                              'Needs the loopback extra: pip install whisper-local[loopback]. EXPERIMENTAL.')
+    # Declaring --transcribe also stops argparse's prefix matching from
+    # reading it as --transcribe-system, which used to start a loopback
+    # capture when given a number.
+    parser.add_argument('--transcribe', metavar='FILE',
+                        help='Transcribe an audio or video file with your configured model and backend')
+    parser.add_argument('--format', choices=FORMATS,
+                        help='With --transcribe: transcript format (default: txt)')
+    parser.add_argument('--output', metavar='PATH',
+                        help='With --transcribe: where to write the transcript (default: next to FILE)')
+    return parser
+
+
+def main():
+    # Under pythonw.exe (windowless launch — autostart shortcuts, the pyapp .exe
+    # before it allocates a console, etc.) there is no console, so sys.stdout and
+    # sys.stderr are None and every print() in the app would raise AttributeError.
+    # Route them to a null sink; real diagnostics still go to app.log via the
+    # logging handlers configured in setup_logging().
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, 'w', encoding='utf-8', errors='replace')
+    else:
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, 'w', encoding='utf-8', errors='replace')
+
+    # Opt-in spawn probe (set WHISPER_DEBUG_SPAWN=1) — records pid/ppid/interpreter
+    # at every main() entry so a duplicate-instance/relaunch can be diagnosed.
+    if os.environ.get('WHISPER_DEBUG_SPAWN'):
+        try:
+            import datetime as _dt
+            with open(os.path.join(get_user_app_data_path(), 'spawn-debug.log'), 'a', encoding='utf-8') as _f:
+                _f.write(f"{_dt.datetime.now().isoformat()} pid={os.getpid()} "
+                         f"ppid={os.getppid()} exe={sys.executable} argv={sys.argv}\n")
+        except Exception:
+            pass
+
+    parser = build_arg_parser()
     args = parser.parse_args()
 
     # '' means the flag was given with no path → export_model picks the default.
@@ -406,6 +423,13 @@ def main():
     if args.transcribe_system is not None:  # 0 is a valid (if silly) value; None = flag absent
         from .system_audio import run_cli
         sys.exit(run_cli(args.transcribe_system))
+
+    if (args.format or args.output) and not args.transcribe:
+        parser.error('--format and --output only apply with --transcribe FILE')
+
+    if args.transcribe:
+        from .file_transcription import run_cli as transcribe_file_cli
+        sys.exit(transcribe_file_cli(args.transcribe, args.format or 'txt', args.output))
 
     if args.version:
         print(f"whisper-local {get_version()}")

@@ -2,6 +2,28 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Transcribe a recording from the command line** (#58).
+  `whisper-local --transcribe meeting.m4a` writes `meeting.txt` next to the
+  file. Add `--format md`, `srt` or `vtt` for Markdown or subtitles, and
+  `--output PATH` to write it somewhere else. Audio and video files both work.
+  It uses the model and backend you dictate with. With
+  `whisper.backend: whisper_cpp` on an M4 Pro, an hour of audio takes about
+  three minutes. faster-whisper on the CPU takes over twenty. It runs next to
+  an open instance without taking it over.
+
+### Fixed
+- **File transcription failed on fresh installs** with `open() got an
+  unexpected keyword argument 'metadata_errors'`. faster-whisper 1.2.1 passes
+  that argument to PyAV, and PyAV 19 dropped it.
+  SYSTRAN/faster-whisper#1495 fixes it upstream but isn't released yet. The
+  app now decodes files with PyAV itself, so whisper.cpp never needs a system
+  `ffmpeg` either.
+- **`--transcribe 5` started a system-audio capture.** argparse read the
+  undeclared `--transcribe` as short for `--transcribe-system`.
+
 ## [0.24.1]
 
 ### Fixed

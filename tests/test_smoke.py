@@ -230,6 +230,135 @@ class WhisperCppTranscribeTests(unittest.TestCase):
         self.assertEqual(engine.transcribe_audio(audio), "Bonjour. Ensuite")
 
 
+class FileTranscriptionTests(unittest.TestCase):
+    # Files are decoded once with PyAV, then the array goes to the configured
+    # backend. decode_audio is faked here (CI has no PyAV), except in the one
+    # test that skips without it.
+    def _transcribe(self, backend, model, seconds=2.0, **kwargs):
+        import tempfile
+        from unittest import mock
+        import numpy as np
+        from whisper_key import file_transcription
+        with tempfile.NamedTemporaryFile(suffix='.m4a', delete=False) as f:
+            path = f.name
+        self.addCleanup(os.unlink, path)
+        audio = np.zeros(int(seconds * 16000), dtype=np.float32)
+        config = {'whisper': {'backend': backend, 'language': 'auto'}}
+        with mock.patch.object(file_transcription, 'decode_audio', return_value=audio):
+            return file_transcription.transcribe_file(path, config, model=model, **kwargs)
+
+    # A stand-in for pywhispercpp's Model: times in centiseconds, reports each
+    # segment through new_segment_callback as it decodes, and records kwargs.
+    class FakeCppModel:
+        def __init__(self):
+            self.calls = []
+
+        def transcribe(self, audio, **kwargs):
+            import types
+            self.calls.append((audio, kwargs))
+            raw = [types.SimpleNamespace(t0=0, t1=100, text='Hello there.'),
+                   types.SimpleNamespace(t0=100, t1=200, text='Second line.')]
+            for segment in raw:
+                kwargs['new_segment_callback'](segment)
+            return raw
+
+    def test_whisper_cpp_gets_an_array_and_times_become_seconds(self):
+        import numpy as np
+        model = self.FakeCppModel()
+        progress = []
+        segments = self._transcribe('whisper_cpp', model, on_progress=lambda f, s: progress.append(f))
+        audio, kwargs = model.calls[0]
+        self.assertIsInstance(audio, np.ndarray)  # a path would make pywhispercpp run system ffmpeg
+        self.assertEqual([(s.start, s.end) for s in segments], [(0.0, 1.0), (1.0, 2.0)])
+        self.assertEqual(progress, [0.5, 1.0, 1.0])
+
+    def test_whisper_cpp_always_sends_language_and_translate(self):
+        # pywhispercpp defaults to 'en' and keeps params between calls
+        model = self.FakeCppModel()
+        self._transcribe('whisper_cpp', model)
+        _audio, kwargs = model.calls[0]
+        self.assertEqual((kwargs['language'], kwargs['translate']), ('auto', False))
+
+    def test_whisper_cpp_cancel_aborts_and_raises(self):
+        import threading
+        from whisper_key.file_transcription import Cancelled
+        cancel = threading.Event()
+        cancel.set()
+        model = self.FakeCppModel()
+        with self.assertRaises(Cancelled):
+            self._transcribe('whisper_cpp', model, cancel=cancel)
+        self.assertTrue(model.calls[0][1]['abort_callback']())
+
+    def test_faster_whisper_gets_an_array_not_a_path(self):
+        # A path would go through faster-whisper's av.open(), which PyAV 19 rejects
+        import types
+        import numpy as np
+        calls = []
+
+        class FakeFasterWhisperModel:
+            def transcribe(self, audio, **kwargs):
+                calls.append(audio)
+                return iter([types.SimpleNamespace(start=0.0, end=1.5, text=' Hi.')]), None
+
+        segments = self._transcribe('faster_whisper', FakeFasterWhisperModel())
+        self.assertIsInstance(calls[0], np.ndarray)
+        self.assertEqual([(s.start, s.end, s.text) for s in segments], [(0.0, 1.5, ' Hi.')])
+
+    def test_load_model_follows_the_configured_backend(self):
+        import types
+        from unittest import mock
+        from whisper_key.file_transcription import load_model
+        loaded = []
+        fake_module = types.ModuleType('pywhispercpp.model')
+        fake_module.Model = lambda key, **kwargs: loaded.append(key) or 'cpp-model'
+        with mock.patch.dict(sys.modules, {'pywhispercpp': types.ModuleType('pywhispercpp'),
+                                           'pywhispercpp.model': fake_module}):
+            model = load_model({'whisper': {'backend': 'whisper_cpp', 'model': 'large-v3-turbo'}})
+        self.assertEqual((model, loaded), ('cpp-model', ['large-v3-turbo']))
+
+    @unittest.skipUnless(__import__('importlib').util.find_spec('av'), 'PyAV not installed')
+    def test_decode_audio_returns_16k_mono_float32(self):
+        import tempfile
+        import wave
+        import numpy as np
+        from whisper_key.file_transcription import decode_audio
+        with tempfile.NamedTemporaryFile(suffix='.wav', delete=False) as f:
+            path = f.name
+        self.addCleanup(os.unlink, path)
+        # One second of 44.1 kHz stereo, which must come back as 16 kHz mono
+        tone = (np.sin(np.linspace(0, 440 * 2 * np.pi, 44100)) * 16000).astype(np.int16)
+        with wave.open(path, 'wb') as w:
+            w.setnchannels(2)
+            w.setsampwidth(2)
+            w.setframerate(44100)
+            w.writeframes(np.repeat(tone, 2).tobytes())
+        audio = decode_audio(path)
+        self.assertEqual((audio.dtype, audio.ndim), (np.float32, 1))
+        self.assertAlmostEqual(len(audio) / 16000, 1.0, delta=0.01)
+
+
+class TranscribeCliTests(unittest.TestCase):
+    def _parse(self, argv):
+        from unittest import mock
+        with mock.patch.dict(sys.modules, fake_platform_modules()):
+            from whisper_key.main import build_arg_parser
+            return build_arg_parser().parse_args(argv)
+
+    def test_transcribe_is_not_read_as_transcribe_system(self):
+        # Before --transcribe existed, argparse prefix-matched it to
+        # --transcribe-system, so `--transcribe 5` started a loopback capture
+        args = self._parse(['--transcribe', '5'])
+        self.assertEqual((args.transcribe, args.transcribe_system), ('5', None))
+
+    def test_transcribe_system_still_parses(self):
+        args = self._parse(['--transcribe-system', '3'])
+        self.assertEqual((args.transcribe, args.transcribe_system), (None, 3))
+
+    def test_format_and_output_are_parsed(self):
+        args = self._parse(['--transcribe', 'meeting.m4a', '--format', 'srt', '--output', 'out.srt'])
+        self.assertEqual((args.format, args.output), ('srt', 'out.srt'))
+
+
 class InstanceManagerTests(unittest.TestCase):
     def test_exposes_cleanup_pid_file(self):
         src = (ROOT / "src" / "whisper_key" / "instance_manager.py").read_text(encoding="utf-8")
