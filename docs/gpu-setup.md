@@ -158,6 +158,7 @@ Notes:
 - `compute_type: int8` is recommended; `float16` selects the fp16 model variant.
 - The `distil-*` models have no OpenVINO variant; all standard models (`tiny` … `large-v3-turbo`, `.en` variants) work.
 - Decoding is greedy on this backend (upstream limitation) — `beam_size` is ignored.
+- `whisper.languages` ("languages you speak") is not supported: OpenVINO reports no per-language detection scores to choose from, so `language: auto` detects across all languages. Set `whisper.language` to pin one.
 - `device: npu` and `device: auto` are accepted too; `gpu` is the tested path.
 - If transcription misbehaves, set `device: cpu` (still ~3x faster than the default backend on CPU) and run `whisper-local --doctor`.
 - `--export-model` / `--import-model` work with this backend for [offline machines](offline-models.md).

@@ -14,10 +14,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and th
   standard Intel graphics driver is required (no oneAPI, no toolkits). Models
   download pre-converted (int8/fp16) from HuggingFace; `--export-model` /
   `--import-model` support the new format for offline machines; `--doctor`
-  reports OpenVINO devices. `device: npu` and `auto` are accepted as
-  experimental options. Limitations: greedy decoding only (upstream), and the
-  `distil-*` models have no OpenVINO variant. See
-  [docs/gpu-setup.md](docs/gpu-setup.md#intel-openvino).
+  reports OpenVINO devices, and `--selftest`, `--serve` and
+  `--transcribe-system` run on the backend too. `device: npu` and `auto` are
+  accepted as experimental options. Limitations: greedy decoding only
+  (upstream), the `distil-*` models have no OpenVINO variant, and
+  `whisper.languages` is not supported (auto-detection covers all languages).
+  See [docs/gpu-setup.md](docs/gpu-setup.md#intel-openvino).
 
 ## [0.24.1]
 
