@@ -2,6 +2,16 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Transcribing a file crashed with a `TypeError`** (#59). faster-whisper
+  1.2.1 passes an argument to PyAV that PyAV 19 removed, so a fresh install
+  could not decode any file. PyAV is now capped below 19 until a
+  faster-whisper release includes the upstream fix
+  (SYSTRAN/faster-whisper#1495). Live dictation was never affected. Thanks
+  @magicprinc for the report and the diagnosis.
+
 ## [0.24.1]
 
 ### Fixed
