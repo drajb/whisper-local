@@ -301,8 +301,21 @@ def _section_model() -> int:
             streaming_models_config=streaming_cfg.get('models', {}),
         )
         model_key = whisper_cfg.get('model', 'tiny')
-        cached = registry.is_model_cached(model_key)
-        if cached:
+        # The openvino backend downloads its own build of each model, so a
+        # cached faster-whisper copy says nothing about it. Imported local
+        # models are the exception: their folder is the model, in either format.
+        model = registry.get_model(model_key)
+        needs_openvino_download = backend == 'openvino' and not (model and model.is_local_path)
+        openvino_folder = None
+        if needs_openvino_download:
+            from .whisper_engine_openvino import hf_cache_folder
+            openvino_folder = hf_cache_folder(model_key, whisper_cfg.get('compute_type', 'int8'))
+
+        if needs_openvino_download and openvino_folder is None:
+            Check(f"Model '{model_key}'").fail(
+                "has no OpenVINO build — choose a standard model such as base, medium or large-v3-turbo").print()
+            failures += 1
+        elif registry.is_model_cached(model_key, cache_folder=openvino_folder):
             Check(f"Model '{model_key}' cached").ok().print()
         else:
             Check(f"Model '{model_key}' cache").info("will download on first use").print()

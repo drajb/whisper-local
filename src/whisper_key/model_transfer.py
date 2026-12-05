@@ -69,13 +69,8 @@ def _find_cached_snapshot(model_key: str, cache_folder: str):
 # the engine's own catalog so the two can't drift apart. None for keys with no
 # OpenVINO twin (the distil-* models).
 def _openvino_cache_folder(model_key: str, whisper_cfg: dict):
-    from .whisper_engine_openvino import _PRECISION_SUFFIX, _SUPPORTED_MODELS
-
-    base_name = _SUPPORTED_MODELS.get(model_key)
-    if base_name is None:
-        return None
-    precision = _PRECISION_SUFFIX.get(whisper_cfg.get("compute_type", "int8"), "int8")
-    return f"models--OpenVINO--{base_name}-{precision}-ov"
+    from .whisper_engine_openvino import hf_cache_folder
+    return hf_cache_folder(model_key, whisper_cfg.get("compute_type", "int8"))
 
 
 # Copy every file in the snapshot into `dest`. HF stores blobs once and symlinks

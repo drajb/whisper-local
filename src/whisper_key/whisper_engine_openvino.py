@@ -64,6 +64,18 @@ _DEVICE_MAP = {
 }
 
 
+# Name of the HuggingFace cache folder holding the OpenVINO build of a model
+# key, or None for keys with no OpenVINO twin (the distil-* models). Shared
+# with --doctor and --export-model so "is it downloaded?" and "which folder do
+# I export?" are answered from the same catalog the engine downloads from.
+def hf_cache_folder(model_key: str, compute_type: str = "int8") -> Optional[str]:
+    base_name = _SUPPORTED_MODELS.get(model_key)
+    if base_name is None:
+        return None
+    precision = _PRECISION_SUFFIX.get(compute_type, "int8")
+    return f"models--OpenVINO--{base_name}-{precision}-ov"
+
+
 # Whisper decodes in 30-second windows. Cutting blindly at 30s can land mid-word,
 # so each cut goes at the quietest 200ms found in the trailing part of the window
 # — in dictation that's almost always a breath or pause between phrases.
@@ -134,6 +146,10 @@ class WhisperEngineOpenVino:
         self.log_transcriptions = log_transcriptions
         self.logger = logging.getLogger(__name__)
         self.pipeline = None
+        # Why the last transcribe_audio() returned nothing, when it was an
+        # error or a timeout rather than silence — same contract as
+        # WhisperEngine, so the pipeline reports a failure, not "no speech".
+        self.last_error = None
 
         # Upstream limitation: num_beams >= 2 crashes WhisperPipeline
         # (openvino.genai#2069), so this backend always decodes greedily.
@@ -261,6 +277,7 @@ class WhisperEngineOpenVino:
             self.logger.warning("No audio data to transcribe")
             return None
 
+        self.last_error = None
         try:
             if self.vad_manager and self.vad_manager.is_available():
                 if not self.vad_manager.check_audio_for_speech(audio_data):
@@ -298,6 +315,7 @@ class WhisperEngineOpenVino:
             # already decoded — deliver the completed portion instead of nothing.
             if timed_out:
                 if not texts:
+                    self.last_error = "the OpenVINO runtime stopped responding (timed out)"
                     return None
                 print("   ⚠ Delivering the portion transcribed before the timeout.")
 
@@ -318,6 +336,7 @@ class WhisperEngineOpenVino:
             return None
 
         except Exception as e:
+            self.last_error = str(e) or e.__class__.__name__
             self.logger.error(f"Transcription failed: {e}", exc_info=True)
             print(f"❌ Transcription failed: {e}")
             return None
