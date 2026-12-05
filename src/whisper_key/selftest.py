@@ -125,7 +125,7 @@ def _test_model_loadable():
 
 
 # Stage 3 — actually load the model and transcribe 2 seconds of silence. This
-# exercises the full pipeline (model download/cache, CTranslate2 runtime, VAD
+# exercises the full pipeline (model download/cache, the backend's runtime, VAD
 # pre-check) so anything broken downstream surfaces here.
 def _test_end_to_end():
     try:
@@ -151,23 +151,15 @@ def _test_end_to_end():
             vad_silence_timeout_seconds=999.0,
         )
 
-        from .whisper_engine import WhisperEngine
-        backend = whisper_cfg.get('backend', 'faster_whisper')
-        if backend == 'whisper_cpp':
-            from .whisper_engine_cpp import WhisperEngineCpp
-            engine = WhisperEngineCpp(
-                model_key=whisper_cfg['model'], device=whisper_cfg['device'],
-                compute_type=whisper_cfg['compute_type'], language='en',
-                beam_size=1, initial_prompt='', hotwords=[], task='transcribe',
-                vad_manager=vad_manager, model_registry=registry,
-            )
-        else:
-            engine = WhisperEngine(
-                model_key=whisper_cfg['model'], device=whisper_cfg['device'],
-                compute_type=whisper_cfg['compute_type'], language='en',
-                beam_size=1, initial_prompt='', hotwords=[], task='transcribe',
-                vad_manager=vad_manager, model_registry=registry,
-            )
+        # The user's backend, model and device, but with fixed decoding options:
+        # the check is about whether the model loads and runs, and should give
+        # the same result whatever prompt or language list is configured.
+        from .engine_factory import create_whisper_engine
+        engine = create_whisper_engine(
+            {**whisper_cfg, 'language': 'en', 'beam_size': 1, 'initial_prompt': '',
+             'hotwords': [], 'task': 'transcribe', 'languages': None},
+            vad_manager, registry,
+        )
 
         t0 = time.time()
         silence = np.zeros(2 * 16000, dtype=np.float32)

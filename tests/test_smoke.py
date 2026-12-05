@@ -2156,6 +2156,135 @@ class OpenVinoModelTransferTests(unittest.TestCase):
         self.assertIsNone(
             model_transfer._openvino_cache_folder("distil-small.en", {}))
 
+    def test_imported_openvino_model_is_seen_as_cached_by_registry(self):
+        # An imported OpenVINO folder has no model.bin; it must still count as
+        # present, or --doctor reports a model that is on disk as a download.
+        import tempfile
+        try:
+            from whisper_key.model_registry import ModelRegistry
+        except Exception:
+            self.skipTest("model_registry not importable (faster_whisper absent)")
+        with tempfile.TemporaryDirectory() as d:
+            bundle = self._stub_openvino_model(d)
+            reg = ModelRegistry(whisper_models_config={
+                'local-medium': {'source': str(bundle), 'label': 'x', 'group': 'custom'}})
+            self.assertTrue(reg.is_model_cached('local-medium'))
+
+    def test_cache_check_can_ask_about_the_openvino_download(self):
+        # "medium" is two different downloads: the registry's faster-whisper
+        # folder and the openvino backend's own. Having one says nothing about
+        # the other, so the caller names the folder it means.
+        import os
+        import tempfile
+        import unittest.mock as mock
+        try:
+            from whisper_key.model_registry import ModelRegistry
+            from whisper_key.whisper_engine_openvino import hf_cache_folder
+        except Exception:
+            self.skipTest("model_registry not importable (faster_whisper absent)")
+        with tempfile.TemporaryDirectory() as hub:
+            reg = ModelRegistry(whisper_models_config={})
+            os.makedirs(os.path.join(hub, reg.get_cache_folder("medium")))
+            openvino_folder = hf_cache_folder("medium", "int8")
+            self.assertEqual(openvino_folder, "models--OpenVINO--whisper-medium-int8-ov")
+            with mock.patch.object(reg, "get_hf_cache_path", return_value=hub):
+                self.assertTrue(reg.is_model_cached("medium"))
+                self.assertFalse(reg.is_model_cached("medium", cache_folder=openvino_folder))
+                os.makedirs(os.path.join(hub, openvino_folder))
+                self.assertTrue(reg.is_model_cached("medium", cache_folder=openvino_folder))
+
+
+class EngineFactoryTests(unittest.TestCase):
+    # Every command that loads a model (the app, --selftest, --serve,
+    # --transcribe-system) builds its engine through engine_factory, so a
+    # backend is wired up in one place. Before this, each command had its own
+    # "whisper_cpp, else faster-whisper" branch and handed the openvino
+    # backend's `device: gpu` to faster-whisper, which rejects it.
+
+    CONFIG = {
+        "model": "medium", "device": "gpu", "compute_type": "int8",
+        "language": "auto", "beam_size": 5, "languages": ["de", "en"],
+    }
+
+    # Stand-ins for the three engine modules, so routing is tested without
+    # faster-whisper, pywhispercpp or openvino-genai being installed.
+    def _create_with_fake_backends(self, config):
+        import types
+        import unittest.mock as mock
+        built = {}
+
+        def fake_module(module_name, class_name):
+            module = types.ModuleType(module_name)
+
+            def construct(**kwargs):
+                built["class"] = class_name
+                built["kwargs"] = kwargs
+                return class_name
+
+            setattr(module, class_name, construct)
+            return module
+
+        fakes = {
+            "whisper_key.whisper_engine": fake_module("whisper_key.whisper_engine", "WhisperEngine"),
+            "whisper_key.whisper_engine_cpp": fake_module("whisper_key.whisper_engine_cpp", "WhisperEngineCpp"),
+            "whisper_key.whisper_engine_openvino": fake_module(
+                "whisper_key.whisper_engine_openvino", "WhisperEngineOpenVino"),
+        }
+        with mock.patch.dict(sys.modules, fakes):
+            from whisper_key.engine_factory import create_whisper_engine
+            create_whisper_engine(config, vad_manager="vad", model_registry="registry")
+        return built
+
+    def test_each_backend_gets_its_own_engine(self):
+        for backend, expected in (("openvino", "WhisperEngineOpenVino"),
+                                  ("whisper_cpp", "WhisperEngineCpp"),
+                                  ("faster_whisper", "WhisperEngine")):
+            built = self._create_with_fake_backends({**self.CONFIG, "backend": backend})
+            self.assertEqual(built["class"], expected)
+            self.assertEqual(built["kwargs"]["device"], "gpu")
+            self.assertEqual(built["kwargs"]["model_registry"], "registry")
+
+    def test_missing_backend_key_means_faster_whisper(self):
+        built = self._create_with_fake_backends(self.CONFIG)
+        self.assertEqual(built["class"], "WhisperEngine")
+
+    def test_language_list_only_reaches_backends_that_support_it(self):
+        built = self._create_with_fake_backends({**self.CONFIG, "backend": "faster_whisper"})
+        self.assertEqual(built["kwargs"]["languages"], ["de", "en"])
+        built = self._create_with_fake_backends({**self.CONFIG, "backend": "whisper_cpp"})
+        self.assertEqual(built["kwargs"]["languages"], ["de", "en"])
+        # WhisperEngineOpenVino takes no `languages` argument: passing one
+        # would be a TypeError at startup for every openvino user. The list is
+        # dropped with a warning, so the user can see why it has no effect.
+        with self.assertLogs("whisper_key.engine_factory", level="WARNING") as logs:
+            built = self._create_with_fake_backends({**self.CONFIG, "backend": "openvino"})
+        self.assertNotIn("languages", built["kwargs"])
+        self.assertIn("whisper.languages is not supported", logs.output[0])
+        # No list configured: nothing to warn about.
+        with self.assertNoLogs("whisper_key.engine_factory", level="WARNING"):
+            self._create_with_fake_backends({**self.CONFIG, "backend": "openvino", "languages": []})
+
+    def test_gpu_recovery_is_offered_per_backend(self):
+        from whisper_key.engine_factory import gpu_failure_is_recoverable
+        self.assertTrue(gpu_failure_is_recoverable("faster_whisper", "cuda"))
+        self.assertFalse(gpu_failure_is_recoverable("faster_whisper", "cpu"))
+        self.assertTrue(gpu_failure_is_recoverable("openvino", "gpu"))
+        self.assertTrue(gpu_failure_is_recoverable("openvino", "auto"))
+        self.assertTrue(gpu_failure_is_recoverable("openvino", "cuda"))
+        self.assertFalse(gpu_failure_is_recoverable("openvino", "cpu"))
+        self.assertFalse(gpu_failure_is_recoverable("whisper_cpp", "cuda"))
+
+    def test_no_command_builds_an_engine_by_hand(self):
+        import re
+        package = ROOT / "src" / "whisper_key"
+        allowed = {"engine_factory.py", "whisper_engine.py",
+                   "whisper_engine_cpp.py", "whisper_engine_openvino.py"}
+        constructs_engine = re.compile(r"\bWhisperEngine(Cpp|OpenVino)?\(")
+        offenders = [path.name for path in sorted(package.glob("*.py"))
+                     if path.name not in allowed
+                     and constructs_engine.search(path.read_text(encoding="utf-8"))]
+        self.assertEqual(offenders, [], "build engines with engine_factory.create_whisper_engine")
+
 
 class EngineContractTests(unittest.TestCase):
     # All backends share one implicit contract: state_manager mutates language /
@@ -2323,6 +2452,76 @@ class EngineContractTests(unittest.TestCase):
         audio = np.ones(35 * 16000, dtype="float32")  # splits into two chunks
         self.assertEqual(self._transcribe(engine, audio), "first part")
         self.assertEqual(calls["n"], 2)
+        self.assertIsNone(engine.last_error)  # partial text was delivered: not a failure
+
+    # A fake-pipeline engine for the failure-reporting tests below.
+    def _openvino_engine(self, pipeline):
+        import logging
+        from whisper_key.whisper_engine_openvino import WhisperEngineOpenVino
+        engine = WhisperEngineOpenVino.__new__(WhisperEngineOpenVino)
+        engine.pipeline = pipeline
+        engine.vad_manager = None
+        engine.logger = logging.getLogger("test")
+        engine.log_transcriptions = False
+        engine.hotwords = None
+        engine.language = None
+        engine.task = "transcribe"
+        engine.initial_prompt = None
+        return engine
+
+    def test_openvino_reports_a_failure_as_an_error_not_as_silence(self):
+        # state_manager reads engine.last_error to tell "the engine failed"
+        # from "nobody spoke". Without it a GPU fault shows as "no speech".
+        import logging
+        try:
+            import numpy as np
+            from whisper_key.whisper_engine_openvino import WhisperEngineOpenVino  # noqa: F401
+        except Exception:
+            self.skipTest("whisper_engine_openvino not importable (numpy absent)")
+
+        class FakePipeline:
+            fail = True
+
+            def get_generation_config(self):
+                return type("Cfg", (), {})()
+
+            def generate(self, audio, config):
+                if self.fail:
+                    raise RuntimeError("GPU device lost")
+                return type("R", (), {"texts": ["hallo"]})()
+
+        pipeline = FakePipeline()
+        engine = self._openvino_engine(pipeline)
+        audio = np.ones(16000, dtype="float32")
+
+        logging.disable(logging.CRITICAL)  # the expected error would clutter the run
+        try:
+            self.assertIsNone(self._transcribe(engine, audio))
+        finally:
+            logging.disable(logging.NOTSET)
+        self.assertEqual(engine.last_error, "GPU device lost")
+
+        # The next good recording must clear it, or one fault would turn every
+        # later silent recording into a reported failure.
+        pipeline.fail = False
+        self.assertEqual(self._transcribe(engine, audio), "hallo")
+        self.assertIsNone(engine.last_error)
+
+    def test_openvino_reports_a_timeout_with_nothing_decoded_as_an_error(self):
+        try:
+            import numpy as np
+            from whisper_key.whisper_engine_openvino import WhisperEngineOpenVino  # noqa: F401
+        except Exception:
+            self.skipTest("whisper_engine_openvino not importable (numpy absent)")
+
+        class FakePipeline:
+            def get_generation_config(self):
+                return type("Cfg", (), {})()
+
+        engine = self._openvino_engine(FakePipeline())
+        engine._generate_with_watchdog = lambda chunk: None  # the watchdog's timeout result
+        self.assertIsNone(self._transcribe(engine, np.ones(16000, dtype="float32")))
+        self.assertIn("timed out", engine.last_error)
 
 
 if __name__ == "__main__":
@@ -3049,8 +3248,10 @@ class UserReportedLateSeptemberTests(unittest.TestCase):
 
     def test_dll_path_is_set_up_before_the_ml_stack_imports(self):
         source = (ROOT / 'src' / 'whisper_key' / 'main.py').read_text(encoding='utf-8')
+        # main reaches the engines (and with them ctranslate2) through
+        # engine_factory, so that import is the one the DLL path must precede.
         self.assertLess(source.index('setup_nvidia_dll_path()'),
-                        source.index('from .whisper_engine import'))
+                        source.index('from .engine_factory import'))
 
     def _gpu_probe(self, loadable, compute_types=('float16',)):
         import types
