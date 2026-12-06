@@ -4080,6 +4080,8 @@ class MicReleaseOnPauseTests(unittest.TestCase):
         rec._capture_running = False
         rec._capture_thread = None
         rec._stream_error = None
+        rec._stream_live = threading.Event()
+        rec._stream_opening_since = None
         rec._current_level = 0.0
         rec._recording_peak = 0.0
         rec.is_recording = False
@@ -4089,9 +4091,12 @@ class MicReleaseOnPauseTests(unittest.TestCase):
         rec._vad_blocksize = 256
         rec._recording_rate = 16000
         rec.stream_events = []
+        rec.seconds_until_first_audio = 0.0  # a Bluetooth headset takes a while
 
         def stand_in_capture_loop():
             rec.stream_events.append('opened')
+            time.sleep(rec.seconds_until_first_audio)
+            rec._mark_stream_live()  # what the first audio chunk does
             while rec._capture_running:
                 time.sleep(0.005)
             rec.stream_events.append('closed')
@@ -4116,6 +4121,7 @@ class MicReleaseOnPauseTests(unittest.TestCase):
         # tells the user the microphone is released.
         self.assertEqual(rec.stream_events, ['opened', 'closed'])
         self.assertFalse(rec.is_capturing())
+        self.assertFalse(rec._stream_live.is_set(), 'a closed stream is not live')
 
         rec.resume_capture()
         self._wait_for(lambda: rec.stream_events == ['opened', 'closed', 'opened'])
@@ -4155,6 +4161,63 @@ class MicReleaseOnPauseTests(unittest.TestCase):
         self.assertFalse(rec.is_recording)
         rec.resume_capture()
         self.assertTrue(rec.start_recording())
+
+    # --- a recording started right after resume waits for the microphone ---
+    def test_recording_start_waits_until_the_mic_delivers_audio(self):
+        # The start sound plays when start_recording() returns. If it returned
+        # while the stream is still opening, the user would speak into nothing.
+        import contextlib
+        import io
+        rec = self._recorder()
+        rec.seconds_until_first_audio = 0.2
+        rec.resume_capture()
+        self.assertFalse(rec._stream_live.is_set(), 'still opening')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(rec.start_recording())
+        self.assertTrue(rec._stream_live.is_set(), 'returned only once audio was arriving')
+
+    def test_recording_start_does_not_wait_for_a_mic_that_will_not_come(self):
+        import contextlib
+        import io
+        import time
+        rec = self._recorder()
+        rec._capture_running = True  # capture thread gave up: nothing to wait for
+        started = time.time()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(rec.start_recording(), 'records anyway; the silent-mic warning tells the user')
+        self.assertLess(time.time() - started, 1.0)
+
+        # Thread alive but no audio: the wait is bounded.
+        rec = self._recorder()
+        rec.seconds_until_first_audio = 0.6
+        rec.STREAM_OPEN_WAIT_SECONDS = 0.1
+        rec.resume_capture()
+        started = time.time()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(rec.start_recording())
+        self.assertLess(time.time() - started, 0.5)
+
+    def test_capture_thread_that_outlives_a_release_is_reused_not_doubled(self):
+        # A stream that is slow to open cannot be stopped in time. Resuming
+        # must not open a second stream next to it.
+        import threading
+        import time
+        import unittest.mock as mock
+        rec = self._recorder()
+        let_go = threading.Event()
+        rec._capture_loop = lambda: let_go.wait(5)  # stuck, ignores the stop flag
+        self.addCleanup(let_go.set)
+        rec.THREAD_JOIN_TIMEOUT = 0.05
+        rec._start_capture()
+        stuck_thread = rec._capture_thread
+
+        rec.release_capture()
+        self.assertIs(rec._capture_thread, stuck_thread, 'still running, so still known')
+
+        with mock.patch.object(rec, '_start_capture') as start:
+            rec.resume_capture()
+            start.assert_not_called()
+        self.assertTrue(rec._capture_running, 'the surviving thread carries on')
 
     def test_recorder_built_while_paused_does_not_open_the_mic(self):
         import unittest.mock as mock
@@ -4197,8 +4260,15 @@ class MicReleaseOnPauseTests(unittest.TestCase):
         sm.system_tray = mock.Mock()
         sm.config_manager = mock.Mock()
         sm.config_manager.config = {'audio': {}}
+        sm.config_manager.get_setting = lambda section, key: 'default'
         sm._recorder_lock = threading.RLock()
         sm.is_paused = False
+        sm._known_default_input_id = 'headset'
+        sm._rebind_to_default_input = mock.Mock()
+        import whisper_key.state_manager as state_manager_module
+        self.endpoints = state_manager_module.audio_endpoints
+        self.endpoints.is_supported = lambda: True
+        self.endpoints.get_default_input_id = lambda: 'headset'
         return sm
 
     def test_pausing_cancels_the_recording_before_releasing_the_mic(self):
@@ -4227,6 +4297,33 @@ class MicReleaseOnPauseTests(unittest.TestCase):
 
         sm.set_paused(False)
         self.assertFalse(sm.is_paused)
+        sm.audio_recorder.resume_capture.assert_called_once()
+
+    # --- the default mic changed during the pause (headset switched off) ---
+    def test_resume_opens_the_new_default_mic_straight_away(self):
+        # Reopening the old stream would fail, and the watcher only repairs
+        # while idle: the first dictation after the pause would be lost.
+        sm = self._state_manager()
+        self.endpoints.get_default_input_id = lambda: 'laptop-mic'
+        sm.set_paused(False)
+        sm._rebind_to_default_input.assert_called_once()
+        sm.audio_recorder.resume_capture.assert_not_called()
+        self.assertEqual(sm._known_default_input_id, 'laptop-mic',
+                         'the watcher must not rebind a second time')
+
+    def test_resume_keeps_an_explicitly_chosen_mic(self):
+        sm = self._state_manager()
+        sm.config_manager.get_setting = lambda section, key: 3
+        self.endpoints.get_default_input_id = lambda: 'laptop-mic'
+        sm.set_paused(False)
+        sm._rebind_to_default_input.assert_not_called()
+        sm.audio_recorder.resume_capture.assert_called_once()
+
+    def test_resume_without_any_mic_just_reopens(self):
+        sm = self._state_manager()
+        self.endpoints.get_default_input_id = lambda: None
+        sm.set_paused(False)
+        sm._rebind_to_default_input.assert_not_called()
         sm.audio_recorder.resume_capture.assert_called_once()
 
     def test_pause_and_resume_say_what_happened_to_the_mic(self):
@@ -4269,6 +4366,20 @@ class MicReleaseOnPauseTests(unittest.TestCase):
         self.assertEqual(alpha, 200, 'shape and transparency are kept')
         self.assertEqual(art['idle'].getpixel((0, 0)), (135, 128, 251, 200), 'the idle art itself is untouched')
 
+    def test_unreadable_icon_file_falls_back_and_paused_still_differs(self):
+        # The image files are only decoded when the grey copy is made, so a
+        # damaged one must land in the fallback, not stop the tray.
+        import unittest.mock as mock
+        tray, art = self._tray(paused=True)
+        import whisper_key.system_tray as tray_module
+        damaged = mock.Mock()
+        damaged.convert.side_effect = OSError('image file is truncated')
+        with mock.patch.object(tray_module.icons, 'get_tray_icons', return_value={'idle': damaged}), \
+             self.assertLogs('test', level='ERROR'):
+            tray._load_icons_to_cache()
+        self.assertEqual(set(tray.icons), {'idle', 'recording', 'processing', 'paused'})
+        self.assertNotEqual(tray.icons['paused'].getpixel((0, 0)), tray.icons['idle'].getpixel((0, 0)))
+
     def test_tray_is_grey_only_while_idle_and_paused(self):
         tray, art = self._tray(paused=True)
         self.assertIs(tray._icon_for('idle'), tray.icons['paused'])
@@ -4297,15 +4408,24 @@ class MicReleaseOnPauseTests(unittest.TestCase):
         sm = self._state_manager()
         import whisper_key.state_manager as state_manager_module
 
-        def start_capture_for(paused):
+        def switch_mic(paused):
             sm.is_paused = paused
             with mock.patch.object(state_manager_module, 'AudioRecorder') as recorder_class, \
                  contextlib.redirect_stdout(io.StringIO()):
                 sm._execute_audio_device_change(3, 'Desk mic')
-            return recorder_class.call_args.kwargs['start_capture']
+            return recorder_class.call_args.kwargs['start_capture'], recorder_class.return_value
 
-        self.assertFalse(start_capture_for(paused=True))
-        self.assertTrue(start_capture_for(paused=False))
+        start_capture, new_recorder = switch_mic(paused=True)
+        self.assertFalse(start_capture)
+        # Settled again when it is swapped in, in case a pause or resume
+        # landed while it was being built.
+        new_recorder.release_capture.assert_called_once()
+        new_recorder.resume_capture.assert_not_called()
+
+        start_capture, new_recorder = switch_mic(paused=False)
+        self.assertTrue(start_capture)
+        new_recorder.resume_capture.assert_called_once()
+        new_recorder.release_capture.assert_not_called()
 
 
 class LoginItemRepairTests(unittest.TestCase):

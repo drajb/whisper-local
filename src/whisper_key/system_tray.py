@@ -66,17 +66,19 @@ class SystemTray:
     def _load_icons_to_cache(self):
         try:
             self.icons = icons.get_tray_icons()
+            # Paused has no art of its own: it is the idle icon with the colour
+            # taken out. That reads as "switched off" on every platform and
+            # keeps matching the idle art if that is ever redrawn. Inside the
+            # try, because the image files are only decoded here.
+            self.icons["paused"] = self._grayscale_copy(self.icons["idle"])
         except Exception as e:
             self.logger.error(f"Failed to load tray icons: {e}")
             self.icons = {
                 "idle": self._create_fallback_icon("idle"),
                 "recording": self._create_fallback_icon("recording"),
                 "processing": self._create_fallback_icon("processing"),
+                "paused": self._create_fallback_icon("paused"),
             }
-        # Paused has no art of its own: it is the idle icon with the colour
-        # taken out. That reads as "switched off" on every platform and keeps
-        # matching the idle art if that is ever redrawn.
-        self.icons["paused"] = self._grayscale_copy(self.icons["idle"])
 
     # Same shape and transparency, brightness only.
     @staticmethod
@@ -102,7 +104,8 @@ class SystemTray:
         colors = {
             'idle': (128, 128, 128),      # Gray
             'recording': (34, 139, 34),   # Green  
-            'processing': (255, 165, 0)   # Orange
+            'processing': (255, 165, 0),  # Orange
+            'paused': (64, 64, 64),       # Dark gray, to differ from idle
         }
         
         color = colors.get(state, (128, 128, 128))  # Default to gray

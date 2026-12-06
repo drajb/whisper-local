@@ -16,12 +16,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and th
   microphone indicator also goes off while paused. Details:
   - A recording in progress is cancelled first, as before.
   - The default-microphone watcher leaves the closed stream alone while
-    paused, and follows a default that changed in the meantime on resume.
+    paused. If the default changed in the meantime (headset switched off),
+    resume opens the new one straight away.
   - Switching microphones from the tray while paused does not reopen the mic.
   - The tray icon turns grey while paused and its tooltip says so, so the
     state stays visible after the notification is gone.
-  - The tray item, the Settings row and the cheat sheet now read **Pause
-    hotkeys and microphone**, since that is what pausing does.
+  - The tray item and the cheat sheet now read **Pause hotkeys and
+    microphone**, since that is what pausing does. The Settings row reads
+    **Pause hotkeys and mic**, with a note underneath.
+  - A recording started while the microphone is still opening, right after a
+    resume, waits for it. The start sound plays once the microphone delivers
+    audio, so it always means "speak now" and no first word is clipped.
 
 ## [0.24.1]
 

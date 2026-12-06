@@ -35,6 +35,9 @@ from .voice_activity_detection import VadEvent, VAD_CHUNK_SIZE
 class AudioRecorder:
     WHISPER_SAMPLE_RATE = 16000
     THREAD_JOIN_TIMEOUT = 2.0
+    # Longest a recording start waits for a stream that is still opening. A
+    # Bluetooth headset needs a moment to switch into its hands-free mode.
+    STREAM_OPEN_WAIT_SECONDS = 3.0
     LOOP_SLEEP_MS = 100
     STREAM_DTYPE = np.float32
     PREROLL_SECONDS = 0.5
@@ -100,6 +103,10 @@ class AudioRecorder:
         self._capture_running = False
         self._capture_thread = None
         self._stream_error = None
+        # Set by the first audio chunk after the stream opens, cleared when it
+        # closes or is lost: "the microphone is delivering audio right now".
+        self._stream_live = threading.Event()
+        self._stream_opening_since = None
         self._current_level = 0.0
         self.last_recording_was_silent = False
         # Loudest sample since the current recording began, so the state
@@ -193,6 +200,7 @@ class AudioRecorder:
 
     def _start_capture(self):
         self._capture_running = True
+        self._mark_stream_opening()
         self._capture_thread = threading.Thread(target=self._capture_loop, daemon=True, name="audio-capture")
         self._capture_thread.start()
 
@@ -219,6 +227,7 @@ class AudioRecorder:
                     return
                 retry_count += 1
                 self._stream_error = e
+                self._mark_stream_opening()
                 msg = str(e).lower()
                 is_disconnect = any(s in msg for s in (
                     'unanticipated', 'invalid device', 'device unavailable',
@@ -244,7 +253,38 @@ class AudioRecorder:
                 print(f"Audio capture failed: {e}")
                 return
 
+    # ── Stream readiness ────────────────────────────────────────────────────
+    # Opening the stream is not instant, least of all on a Bluetooth headset.
+    # A recording started in that gap would play its start sound and then miss
+    # the first words. So the first audio chunk marks the stream as live, and
+    # start_recording() waits for that mark: the start sound means "speak now".
+
+    def _mark_stream_opening(self):
+        self._stream_live.clear()
+        self._stream_opening_since = time.time()
+
+    def _mark_stream_live(self):
+        self._stream_live.set()
+        if self._stream_opening_since is not None:
+            self.logger.info(f"Microphone live {time.time() - self._stream_opening_since:.2f}s after opening the stream")
+
+    # True once audio is arriving. False when the wait ran out or the capture
+    # thread is gone; the caller records anyway, as it always did, and the
+    # silent-microphone warning tells the user.
+    def _wait_for_live_stream(self) -> bool:
+        if self._stream_live.is_set():
+            return True
+        print("⏳ Waiting for the microphone to open...")
+        deadline = time.time() + self.STREAM_OPEN_WAIT_SECONDS
+        while time.time() < deadline and self.is_capturing():
+            if self._stream_live.wait(0.05):
+                return True
+        self.logger.warning("Microphone stream is not delivering audio; recording anyway")
+        return False
+
     def _audio_callback(self, audio_data, frames, _time, status):
+        if not self._stream_live.is_set():
+            self._mark_stream_live()
         chunk = audio_data.copy()
         recording = self.is_recording
 
@@ -286,6 +326,8 @@ class AudioRecorder:
         if not self._capture_running:
             self.logger.warning("Recording not started: the microphone is released")
             return False
+        # Right after a resume the stream may still be opening.
+        self._wait_for_live_stream()
 
         self.logger.info("Starting audio recording...")
         self.recording_start_time = time.time()
@@ -459,6 +501,7 @@ class AudioRecorder:
             return
         self.logger.info("Releasing the microphone: closing the capture stream")
         self._stop_capture_thread()
+        self._stream_live.clear()
         # The caller cancels a recording in progress first. Cleared here as
         # well, because is_recording=True without a stream would block every
         # later recording.
@@ -471,8 +514,14 @@ class AudioRecorder:
     def resume_capture(self):
         if self._capture_running:
             return
+        if self._capture_thread and self._capture_thread.is_alive():
+            # The last release timed out waiting for this thread (a stream
+            # that was slow to open), so it never stopped. Let it carry on
+            # rather than open a second stream next to it.
+            self.logger.info("Reopening the microphone: keeping the capture stream that never closed")
+            self._capture_running = True
+            return
         self.logger.info("Reopening the microphone: starting the capture stream")
-        self._stream_error = None
         self._start_capture()
 
     # Clearing the flag ends _capture_loop, whose `with` block closes the
@@ -482,9 +531,11 @@ class AudioRecorder:
         if self._capture_thread:
             self._capture_thread.join(timeout=self.THREAD_JOIN_TIMEOUT)
             if self._capture_thread.is_alive():
+                # Keep the reference: resume_capture() must know it is still there.
                 self.logger.warning("Capture thread still running after "
                                     f"{self.THREAD_JOIN_TIMEOUT}s; the microphone closes when it exits")
-            self._capture_thread = None
+            else:
+                self._capture_thread = None
 
     def shutdown(self):
         self._stop_capture_thread()
