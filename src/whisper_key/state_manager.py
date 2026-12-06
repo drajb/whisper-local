@@ -228,11 +228,30 @@ class StateManager:
 
         self._begin_recording()
 
+    # Paused means hotkeys off AND microphone released. Ignoring the hotkeys
+    # alone would leave the capture stream open: the OS keeps showing the mic
+    # as in use and a Bluetooth headset stays in its telephone-quality profile.
+    #
+    # is_paused is set first, so a recorder built while this runs (default-mic
+    # watcher, tray mic switch) already knows not to open the microphone. The
+    # recorder lock then makes sure the release hits the recorder that is
+    # current once such a swap has finished.
     def set_paused(self, paused: bool):
         self.is_paused = paused
-        if paused and self.audio_recorder.get_recording_status():
-            self.cancel_active_recording()
-        self.system_tray.notify("Hotkeys paused" if paused else "Hotkeys resumed")
+        if paused:
+            # Cancel first, so the pipeline never gets a half-captured buffer.
+            if self.audio_recorder.get_recording_status():
+                self.cancel_active_recording()
+            with self._recorder_lock:
+                self.audio_recorder.release_capture()
+            self.system_tray.notify("Hotkeys paused, microphone released")
+        else:
+            with self._recorder_lock:
+                self.audio_recorder.resume_capture()
+            self.system_tray.notify("Hotkeys resumed, microphone on")
+        # The tray icon is grey while paused, so the state stays visible after
+        # the notification is gone.
+        self.system_tray.refresh_pause_indicator()
 
     def start_rephrase_recording(self):
         if not self.can_start_recording():
@@ -1151,7 +1170,7 @@ class StateManager:
     def is_hotkeys_paused(self) -> bool:
         return bool(self.is_paused)
 
-    # The tray's "Pause hotkeys" item. Routed through the listener so the tray
+    # The tray's "Pause hotkeys and microphone" item. Routed through the listener so the tray
     # and the pause hotkey can never disagree about the state.
     def toggle_hotkeys_paused(self):
         if self._hotkey_listener_ref:
@@ -1440,6 +1459,9 @@ class StateManager:
                 device=device_id if device_id != -1 else None,
                 noise_suppression_config=noise_cfg,
                 whisper_mode_config=audio_cfg.get('whisper_mode') or {},
+                # Switching mics while paused must not reopen the microphone;
+                # set_paused(False) opens the new one on resume.
+                start_capture=not self.is_paused,
             )
 
             # Close the old stream, otherwise it keeps capturing in the background.
@@ -1483,6 +1505,11 @@ class StateManager:
     # One watcher tick: rebind if the default mic changed or capture died.
     # Returns the default input ID to compare against on the next tick.
     def _follow_default_input(self, known_input_id):
+        # Paused: the stream is closed on purpose, not dead, so there is
+        # nothing to repair. The known ID is kept, so a default that changed
+        # during the pause is followed on the first tick after resume.
+        if self.is_paused:
+            return known_input_id
         # A mic picked explicitly in the tray stays put.
         if self.config_manager.get_setting('audio', 'input_device') != 'default':
             return known_input_id

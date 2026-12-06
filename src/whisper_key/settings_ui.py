@@ -546,14 +546,18 @@ def _build_hotkeys_tab(nb, cm, vars_, row_index):
         ('hotkey.cancel_combination', 'Cancel'),
         ('hotkey.command_hotkey', 'Command mode'),
         ('hotkey.rephrase_hotkey', 'Rephrase (PTT)'),
-        ('hotkey.pause_hotkey', 'Pause all hotkeys'),
+        ('hotkey.pause_hotkey', 'Pause hotkeys and mic'),
         ('hotkey.paste_last_hotkey', 'Paste last dictation'),
     ]
+    # Shown under a row whose key does more than its label has room to say.
+    notes = {
+        'hotkey.pause_hotkey': 'Also releases the microphone while paused. The tray icon turns grey.',
+    }
     for path, label in pairs:
         parts = path.split('.')
         v = tk.StringVar(master=nb, value=str(_v(cfg, *parts, default='')))
         vars_[path] = v
-        _row(tab, path, label, lambda p, var=v: _entry(p, var), row_index)
+        _row(tab, path, label, lambda p, var=v: _entry(p, var), row_index, note=notes.get(path))
 
     v = tk.BooleanVar(master=nb, value=bool(_v(cfg, 'hotkey', 'double_tap_to_lock', default=False)))
     vars_['hotkey.double_tap_to_lock'] = v

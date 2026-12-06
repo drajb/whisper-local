@@ -2,6 +2,27 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Listen to music on a Bluetooth headset while the app runs: pausing now
+  releases the microphone, not only the hotkeys.** An open microphone forces a
+  Bluetooth headset into its hands-free mode, which is mono and telephone
+  quality. The app keeps one capture stream open from startup so the first
+  word is never clipped, so music on the headset sounded like a phone call
+  until you quit the app. The pause hotkey and the tray's pause item now close
+  that stream, and the headset switches back to stereo. Resume opens the
+  stream again; the pre-roll buffer refills within half a second. The OS
+  microphone indicator also goes off while paused. Details:
+  - A recording in progress is cancelled first, as before.
+  - The default-microphone watcher leaves the closed stream alone while
+    paused, and follows a default that changed in the meantime on resume.
+  - Switching microphones from the tray while paused does not reopen the mic.
+  - The tray icon turns grey while paused and its tooltip says so, so the
+    state stays visible after the notification is gone.
+  - The tray item, the Settings row and the cheat sheet now read **Pause
+    hotkeys and microphone**, since that is what pausing does.
+
 ## [0.24.1]
 
 ### Fixed

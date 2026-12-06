@@ -4,6 +4,8 @@
 #   • A single sd.InputStream runs continuously from app startup. We do NOT
 #     open/close streams per recording — that was the source of "first word
 #     clipped" bugs and added 100-200ms of warmup latency on every press.
+#     The one exception is pausing the app, which closes the stream until
+#     resume (see release_capture) so the OS sees no microphone in use.
 #
 #   • The buffer is a deque trimmed to ~500ms when idle. When the user presses
 #     record, the buffer already contains the recent past, so anything they
@@ -52,7 +54,8 @@ class AudioRecorder:
                  on_streaming_result: Callable[[str, bool], None] = None,
                  device=None,
                  noise_suppression_config: Optional[dict] = None,
-                 whisper_mode_config: Optional[dict] = None):
+                 whisper_mode_config: Optional[dict] = None,
+                 start_capture: bool = True):
 
         self.sample_rate = self.WHISPER_SAMPLE_RATE
         self.channels = channels
@@ -102,7 +105,10 @@ class AudioRecorder:
         # Loudest sample since the current recording began, so the state
         # manager can warn within a second that the mic is delivering nothing.
         self._recording_peak = 0.0
-        self._start_capture()
+        # A recorder built while the app is paused (mic switched from the tray)
+        # must not open the microphone; resume_capture() opens it on resume.
+        if start_capture:
+            self._start_capture()
 
     def _setup_continuous_vad_monitoring(self):
         if self.vad_manager.is_available():
@@ -275,6 +281,11 @@ class AudioRecorder:
     def start_recording(self):
         if self.is_recording:
             return False
+        # No stream, no audio: a recording started while the microphone is
+        # released would stay empty and block the next one.
+        if not self._capture_running:
+            self.logger.warning("Recording not started: the microphone is released")
+            return False
 
         self.logger.info("Starting audio recording...")
         self.recording_start_time = time.time()
@@ -436,10 +447,47 @@ class AudioRecorder:
             self._buffer.clear()
         self.recording_start_time = None
 
-    def shutdown(self):
+    # ── Pause support: release and reopen the microphone ────────────────────
+    # An open input stream is a microphone in use, even when nothing is being
+    # recorded: the OS shows its mic indicator, and a Bluetooth headset is held
+    # in the telephone-quality hands-free profile, so music sounds like a phone
+    # call for as long as the app runs. Pausing closes the stream; resuming
+    # opens it again and the pre-roll buffer refills within ~500ms.
+
+    def release_capture(self):
+        if not self._capture_running:
+            return
+        self.logger.info("Releasing the microphone: closing the capture stream")
+        self._stop_capture_thread()
+        # The caller cancels a recording in progress first. Cleared here as
+        # well, because is_recording=True without a stream would block every
+        # later recording.
+        with self._buffer_lock:
+            self.is_recording = False
+            self._buffer.clear()
+        self.recording_start_time = None
+        self._current_level = 0.0
+
+    def resume_capture(self):
+        if self._capture_running:
+            return
+        self.logger.info("Reopening the microphone: starting the capture stream")
+        self._stream_error = None
+        self._start_capture()
+
+    # Clearing the flag ends _capture_loop, whose `with` block closes the
+    # stream. The join is what guarantees the stream is closed on return.
+    def _stop_capture_thread(self):
         self._capture_running = False
         if self._capture_thread:
             self._capture_thread.join(timeout=self.THREAD_JOIN_TIMEOUT)
+            if self._capture_thread.is_alive():
+                self.logger.warning("Capture thread still running after "
+                                    f"{self.THREAD_JOIN_TIMEOUT}s; the microphone closes when it exits")
+            self._capture_thread = None
+
+    def shutdown(self):
+        self._stop_capture_thread()
 
     def _check_max_duration_exceeded(self) -> bool:
         if self.max_duration <= 0 or not self.recording_start_time:

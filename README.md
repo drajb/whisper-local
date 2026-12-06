@@ -111,7 +111,7 @@ This is a **community tool**, not a product. There's no support SLA, no roadmap 
 - 🌐 **Translation mode** — speak any language, get English; tray → Profile → Translate
 - 🔁 **Continuous dictation mode** — for long-form notes, the app auto-restarts recording after each delivery
 - 📋 **Fallback window** — if no text field is focused, the transcript appears in a small window (pre-selected, copy button, already on clipboard)
-- ⏸ **Pause-all hotkey** — `Ctrl+Alt+Win` (or the tray's **Pause hotkeys**) disables every Whisper Local hotkey until you press it again
+- ⏸ **Pause-all hotkey** — `Ctrl+Alt+Win` (or the tray's **Pause hotkeys and microphone**) disables every Whisper Local hotkey and releases the microphone until you press it again, so a Bluetooth headset plays music in stereo again instead of mono call quality. The tray icon is grey while paused
 - 🗓️ **History retention** — keep your dictation history for N days, or store none at all (`history.retention_days`)
 - 📋 **Auto-paste at cursor** — transcript lands wherever you're typing, optionally followed by Enter (auto-send)
 - 🔒 **100 % local & private** — no network calls during use; Whisper models cached on disk
