@@ -202,7 +202,17 @@ hotkey: # Hotkey Configuration
     # Key combination to pause/resume all Whisper Local hotkeys
     # Press once to disable hotkey processing (so you can use the same keys
     # in another app); press again to resume. Leave empty to disable.
+    # While paused the microphone is released as well, so a Bluetooth headset
+    # plays music in stereo again instead of mono call quality, and the OS mic
+    # indicator goes off. The tray icon is grey while paused.
     pause_hotkey: "ctrl+alt+win | macos: ctrl+option+command+space"
+
+    # What pausing does to a recording that is in progress.
+    #   false: it ends as if you had pressed the stop key: transcribed and
+    #          delivered, then the app pauses. Nothing you said is lost.
+    #   true:  it is thrown away.
+    # A transcription that is already running finishes either way.
+    pause_discards_recording: false
 
     # Paste your last dictation again at the cursor, e.g. after it landed in the
     # wrong window. Leave empty to disable.

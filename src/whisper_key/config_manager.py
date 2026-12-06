@@ -493,6 +493,11 @@ def validate_config(config, default_config, logger):
     if mouse_button not in ('', 'middle', 'x1', 'x2', 'both'):
         _set_to_default(config, default_config, 'hotkey.mouse_button', mouse_button, logger)
 
+    # A hand-edited "yes" or 1 must not decide whether dictated speech is kept.
+    pause_discards = _get_config_value_at_path(config, 'hotkey.pause_discards_recording')
+    if not isinstance(pause_discards, bool):
+        _set_to_default(config, default_config, 'hotkey.pause_discards_recording', pause_discards, logger)
+
     recording_mode = _get_config_value_at_path(config, 'hotkey.recording_mode')
     if recording_mode not in ('toggle', 'push_to_talk'):
         _set_to_default(config, default_config, 'hotkey.recording_mode', recording_mode, logger)

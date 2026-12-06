@@ -228,11 +228,66 @@ class StateManager:
 
         self._begin_recording()
 
+    # Paused means hotkeys off AND microphone released. Ignoring the hotkeys
+    # alone would leave the capture stream open: the OS keeps showing the mic
+    # as in use and a Bluetooth headset stays in its telephone-quality profile.
+    #
+    # is_paused is set first, so a recorder built from here on (tray mic
+    # switch) knows not to open the microphone. A switch that was already
+    # under way settles it when it swaps the recorder in, see
+    # _execute_audio_device_change().
     def set_paused(self, paused: bool):
         self.is_paused = paused
-        if paused and self.audio_recorder.get_recording_status():
+        if paused:
+            self._end_recording_for_pause()
+            with self._recorder_lock:
+                self.audio_recorder.release_capture()
+            self.system_tray.notify("Hotkeys paused, microphone released")
+        else:
+            self._reopen_microphone()
+            self.system_tray.notify("Hotkeys resumed, microphone on")
+        # The tray icon is grey while paused, so the state stays visible after
+        # the notification is gone.
+        self.system_tray.refresh_pause_indicator()
+
+    # A recording in progress cannot go on without a microphone. By default it
+    # ends the way the stop key ends it, transcribed and delivered, so nothing
+    # the user said is lost; hotkey.pause_discards_recording throws it away
+    # instead. Runs before the stream closes, so the pipeline gets the whole
+    # buffer or none of it. A transcription that is already running is not
+    # touched either way.
+    def _end_recording_for_pause(self):
+        if not self.audio_recorder.get_recording_status():
+            return
+        hotkey_config = self.config_manager.config.get('hotkey') or {}
+        if hotkey_config.get('pause_discards_recording', False):
             self.cancel_active_recording()
-        self.system_tray.notify("Hotkeys paused" if paused else "Hotkeys resumed")
+        else:
+            self.stop_recording()
+
+    # Resume. If the default microphone changed during the pause (the headset
+    # was switched off), the old stream cannot open any more, and the watcher
+    # only repairs it while no recording is running, which would cost the
+    # first dictation after the pause. So that case is rebound right here.
+    def _reopen_microphone(self):
+        if self._default_input_changed_while_paused():
+            self._rebind_to_default_input()
+            return
+        with self._recorder_lock:
+            self.audio_recorder.resume_capture()
+
+    def _default_input_changed_while_paused(self) -> bool:
+        if not audio_endpoints.is_supported():
+            return False
+        # A mic picked explicitly in the tray stays put.
+        if self.config_manager.get_setting('audio', 'input_device') != 'default':
+            return False
+        current_input_id = audio_endpoints.get_default_input_id()
+        if current_input_id is None or current_input_id == self._known_default_input_id:
+            return False
+        # Tell the watcher, so it does not rebind a second time on its next tick.
+        self._known_default_input_id = current_input_id
+        return True
 
     def start_rephrase_recording(self):
         if not self.can_start_recording():
@@ -1151,7 +1206,7 @@ class StateManager:
     def is_hotkeys_paused(self) -> bool:
         return bool(self.is_paused)
 
-    # The tray's "Pause hotkeys" item. Routed through the listener so the tray
+    # The tray's "Pause hotkeys and microphone" item. Routed through the listener so the tray
     # and the pause hotkey can never disagree about the state.
     def toggle_hotkeys_paused(self):
         if self._hotkey_listener_ref:
@@ -1440,6 +1495,9 @@ class StateManager:
                 device=device_id if device_id != -1 else None,
                 noise_suppression_config=noise_cfg,
                 whisper_mode_config=audio_cfg.get('whisper_mode') or {},
+                # Switching mics while paused must not reopen the microphone;
+                # set_paused(False) opens the new one on resume.
+                start_capture=not self.is_paused,
             )
 
             # Close the old stream, otherwise it keeps capturing in the background.
@@ -1447,6 +1505,12 @@ class StateManager:
                 old_recorder = self.audio_recorder
                 self.audio_recorder = new_recorder
                 old_recorder.shutdown()
+                # A pause or resume that landed while the new recorder was
+                # being built acted on the old one. Settle the new one here.
+                if self.is_paused:
+                    new_recorder.release_capture()
+                else:
+                    new_recorder.resume_capture()
 
             print(f"✅ Successfully switched audio device to: {device_name}")
 
@@ -1461,6 +1525,9 @@ class StateManager:
     # the old (or a dead) mic. This thread polls the OS default input and
     # rebinds when it changes or when the capture stream has died.
     DEFAULT_INPUT_POLL_SECONDS = 2.0
+    # The default mic the watcher saw last. An attribute rather than a local of
+    # the watcher loop, because resuming from a pause compares against it too.
+    _known_default_input_id = None
 
     def _start_default_input_watcher(self):
         # Started whenever the platform can report the default mic, even with
@@ -1472,17 +1539,22 @@ class StateManager:
                          name="default-input-watcher").start()
 
     def _watch_default_input(self):
-        known_input_id = audio_endpoints.get_default_input_id()
+        self._known_default_input_id = audio_endpoints.get_default_input_id()
         while True:
             time.sleep(self.DEFAULT_INPUT_POLL_SECONDS)
             try:
-                known_input_id = self._follow_default_input(known_input_id)
+                self._known_default_input_id = self._follow_default_input(self._known_default_input_id)
             except Exception as e:
                 self.logger.error(f"Default input watcher failed: {e}")
 
     # One watcher tick: rebind if the default mic changed or capture died.
     # Returns the default input ID to compare against on the next tick.
     def _follow_default_input(self, known_input_id):
+        # Paused: the stream is closed on purpose, not dead, so there is
+        # nothing to repair. The known ID is kept, so a default that changed
+        # during the pause is followed on the first tick after resume.
+        if self.is_paused:
+            return known_input_id
         # A mic picked explicitly in the tray stays put.
         if self.config_manager.get_setting('audio', 'input_device') != 'default':
             return known_input_id

@@ -270,13 +270,13 @@ class HotkeyListener:
         # bindings stay exactly as registered; only this flag changes.
         if self.is_paused:
             self.logger.info("Hotkeys paused")
-            print("\n⏸  Whisper Local hotkeys PAUSED. Press again to resume.")
+            print("\n⏸  Whisper Local PAUSED: hotkeys off, microphone released. Press again to resume.")
         else:
             self.logger.info("Hotkeys resumed")
-            print("\n▶  Whisper Local hotkeys RESUMED.")
+            print("\n▶  Whisper Local RESUMED: hotkeys on, microphone on.")
         self.state_manager.set_paused(self.is_paused)
 
-    # The tray's "Pause hotkeys" item: the same path as the pause hotkey, so
+    # The tray's "Pause hotkeys and microphone" item: the same path as the pause hotkey, so
     # both surfaces always agree.
     def toggle_pause(self):
         self._pause_hotkey_pressed()

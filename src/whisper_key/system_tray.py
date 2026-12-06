@@ -3,7 +3,8 @@
 # right-click menu that exposes almost every feature (profiles, language, model,
 # transforms, recent transcripts, diagnostics, restart/exit). The icon doubles as
 # a state indicator — it swaps art for idle/recording/processing so the user can
-# see what the app is doing at a glance. pystray/Pillow are imported defensively
+# see what the app is doing at a glance, and turns grey while the app is paused.
+# pystray/Pillow are imported defensively
 # so a machine without a usable tray still runs headless instead of crashing.
 
 import logging
@@ -65,19 +66,46 @@ class SystemTray:
     def _load_icons_to_cache(self):
         try:
             self.icons = icons.get_tray_icons()
+            # Paused has no art of its own: it is the idle icon with the colour
+            # taken out. That reads as "switched off" on every platform and
+            # keeps matching the idle art if that is ever redrawn. Inside the
+            # try, because the image files are only decoded here.
+            self.icons["paused"] = self._grayscale_copy(self.icons["idle"])
         except Exception as e:
             self.logger.error(f"Failed to load tray icons: {e}")
             self.icons = {
                 "idle": self._create_fallback_icon("idle"),
                 "recording": self._create_fallback_icon("recording"),
                 "processing": self._create_fallback_icon("processing"),
+                "paused": self._create_fallback_icon("paused"),
             }
-        
+
+    # Same shape and transparency, brightness only.
+    @staticmethod
+    def _grayscale_copy(icon):
+        rgba = icon.convert('RGBA')
+        brightness = rgba.convert('L')
+        return Image.merge('RGBA', (brightness, brightness, brightness, rgba.getchannel('A')))
+
+    # Paused only changes how idle looks. A transcription that is still
+    # finishing when the user pauses keeps its own icon until it is done.
+    def _icon_for(self, state: str):
+        if state == "idle" and self.state_manager.is_hotkeys_paused():
+            return self.icons.get("paused")
+        return self.icons.get(state)
+
+    def _tooltip(self) -> str:
+        tooltip = self.tray_config.get('tooltip', 'Whisper Local')
+        if self.state_manager.is_hotkeys_paused():
+            return f"{tooltip} (paused)"
+        return tooltip
+
     def _create_fallback_icon(self, state: str) -> Image.Image:
         colors = {
             'idle': (128, 128, 128),      # Gray
             'recording': (34, 139, 34),   # Green  
-            'processing': (255, 165, 0)   # Orange
+            'processing': (255, 165, 0),  # Orange
+            'paused': (64, 64, 64),       # Dark gray, to differ from idle
         }
         
         color = colors.get(state, (128, 128, 128))  # Default to gray
@@ -319,7 +347,7 @@ class SystemTray:
             # The pause hotkey's mouse equivalent, for a call or a game where
             # the chord is needed by something else and nobody remembers the key.
             menu_items.append(pystray.MenuItem(
-                "Pause hotkeys",
+                "Pause hotkeys and microphone",
                 self._toggle_pause,
                 checked=lambda item: self.state_manager.is_hotkeys_paused(),
             ))
@@ -673,7 +701,7 @@ class SystemTray:
 
         self.current_state = new_state
 
-        art = self.icons.get(new_state)
+        art = self._icon_for(new_state)
         if art is not None:
             self._on_ui_thread(lambda: setattr(self.icon, 'icon', art), 'icon art')
         self._set_menu()
@@ -682,8 +710,14 @@ class SystemTray:
             self._start_level_monitor()
         else:
             self._stop_level_monitor()
-            tooltip = self.tray_config.get('tooltip', 'Whisper Local')
+            tooltip = self._tooltip()
             self._on_ui_thread(lambda: setattr(self.icon, 'title', tooltip), 'tooltip')
+
+    # Pausing is not a state transition, so nothing calls update_state() for
+    # it. The state manager calls this instead, to redraw the icon, tooltip
+    # and the menu's check mark for the state the tray is already in.
+    def refresh_pause_indicator(self):
+        self.update_state(self.current_state)
 
     def _start_level_monitor(self):
         import threading

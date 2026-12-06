@@ -62,7 +62,7 @@ def show_console_welcome(hotkeys: Optional[dict] = None,
         print(f"  {GREEN}▸{RESET} {BOLD}Press {cmd}{RESET} → voice command mode")
     print(f"  {GREEN}▸{RESET} {BOLD}Press {cancel}{RESET} → cancel current recording")
     if pause:
-        print(f"  {GREEN}▸{RESET} {BOLD}Press {pause}{RESET} → pause all Whisper Local hotkeys\n")
+        print(f"  {GREEN}▸{RESET} {BOLD}Press {pause}{RESET} → pause Whisper Local: hotkeys off, microphone released\n")
     print(f"  {DIM}{BOLD}Tips{RESET}{DIM}:{RESET}")
     print(f"  {DIM}• Say \"comma\", \"period\", \"new paragraph\" mid-sentence{RESET}")
     print(f"  {DIM}• Right-click the tray icon for Profile, Language, Recent transcripts{RESET}")

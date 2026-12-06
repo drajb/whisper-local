@@ -93,8 +93,8 @@ def _run(config_manager, transforms_manager):
          "Select text, hold, speak your instruction, release — local Ollama rewrites it"),
         ("Paste last dictation", hk.get('paste_last_hotkey'),
          "Type your last dictation again, e.g. after it landed in the wrong window"),
-        ("Pause all hotkeys", hk.get('pause_hotkey'),
-         "Disable every Whisper Local hotkey until pressed again"),
+        ("Pause hotkeys and microphone", hk.get('pause_hotkey'),
+         "Switch off every Whisper Local hotkey and release the microphone until pressed again"),
     ]
     # Shown only when set: a mouse button that records like the record hotkey.
     from .utils import MOUSE_BUTTON_LABELS
