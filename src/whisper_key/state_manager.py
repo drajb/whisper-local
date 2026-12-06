@@ -239,9 +239,7 @@ class StateManager:
     def set_paused(self, paused: bool):
         self.is_paused = paused
         if paused:
-            # Cancel first, so the pipeline never gets a half-captured buffer.
-            if self.audio_recorder.get_recording_status():
-                self.cancel_active_recording()
+            self._end_recording_for_pause()
             with self._recorder_lock:
                 self.audio_recorder.release_capture()
             self.system_tray.notify("Hotkeys paused, microphone released")
@@ -251,6 +249,21 @@ class StateManager:
         # The tray icon is grey while paused, so the state stays visible after
         # the notification is gone.
         self.system_tray.refresh_pause_indicator()
+
+    # A recording in progress cannot go on without a microphone. By default it
+    # ends the way the stop key ends it, transcribed and delivered, so nothing
+    # the user said is lost; hotkey.pause_discards_recording throws it away
+    # instead. Runs before the stream closes, so the pipeline gets the whole
+    # buffer or none of it. A transcription that is already running is not
+    # touched either way.
+    def _end_recording_for_pause(self):
+        if not self.audio_recorder.get_recording_status():
+            return
+        hotkey_config = self.config_manager.config.get('hotkey') or {}
+        if hotkey_config.get('pause_discards_recording', False):
+            self.cancel_active_recording()
+        else:
+            self.stop_recording()
 
     # Resume. If the default microphone changed during the pause (the headset
     # was switched off), the old stream cannot open any more, and the watcher

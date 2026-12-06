@@ -387,6 +387,7 @@ Delete the file and restart to reset to defaults. Highlights:
 | `hotkey.recording_hotkey` | `ctrl+win` | Configurable |
 | `hotkey.recording_mode` | `push_to_talk` | `push_to_talk` (hold to talk) or `toggle` |
 | `hotkey.double_tap_to_lock` | `false` | Double-tap the record hotkey for hands-free recording |
+| `hotkey.pause_discards_recording` | `false` | Pausing mid-recording: `false` still transcribes and delivers what you said, `true` throws it away |
 | `hotkey.paste_last_hotkey` | `alt+shift+z` | Type your last dictation again (`ctrl+option+v` on macOS) |
 | `hotkey.mouse_button` | `""` | `middle`, `x1`, `x2` or `both`: hold that mouse button to dictate (Windows) |
 | `notifications.silent_microphone` | `auto` | Silent-mic system notification: `auto` (only when the overlay is off), `true`, `false` |

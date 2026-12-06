@@ -14,7 +14,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and th
   that stream, and the headset switches back to stereo. Resume opens the
   stream again; the pre-roll buffer refills within half a second. The OS
   microphone indicator also goes off while paused. Details:
-  - A recording in progress is cancelled first, as before.
+  - **Behaviour change:** a recording in progress is no longer thrown away
+    when you pause. It ends as if you had pressed the stop key, transcribed
+    and delivered, and then the app pauses. Set
+    `hotkey.pause_discards_recording: true` (Settings → Hotkeys, under the
+    pause hotkey) for the old behaviour. A transcription that is already
+    running finishes either way, as before.
   - The default-microphone watcher leaves the closed stream alone while
     paused. If the default changed in the meantime (headset switched off),
     resume opens the new one straight away.

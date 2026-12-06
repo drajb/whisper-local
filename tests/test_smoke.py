@@ -4259,7 +4259,7 @@ class MicReleaseOnPauseTests(unittest.TestCase):
         sm.audio_recorder = mock.Mock()
         sm.system_tray = mock.Mock()
         sm.config_manager = mock.Mock()
-        sm.config_manager.config = {'audio': {}}
+        sm.config_manager.config = {'audio': {}, 'hotkey': {'pause_discards_recording': False}}
         sm.config_manager.get_setting = lambda section, key: 'default'
         sm._recorder_lock = threading.RLock()
         sm.is_paused = False
@@ -4271,18 +4271,63 @@ class MicReleaseOnPauseTests(unittest.TestCase):
         self.endpoints.get_default_input_id = lambda: 'headset'
         return sm
 
-    def test_pausing_cancels_the_recording_before_releasing_the_mic(self):
+    # What happens to a recording in progress, in the order it happens.
+    def _pause_mid_recording(self, discard):
         sm = self._state_manager()
+        sm.config_manager.config['hotkey']['pause_discards_recording'] = discard
         order = []
         sm.audio_recorder.get_recording_status.return_value = True
         sm.audio_recorder.release_capture.side_effect = lambda: order.append('release')
         sm.cancel_active_recording = lambda: order.append('cancel')
-
+        sm.stop_recording = lambda: order.append('stop and deliver')
         sm.set_paused(True)
-
-        # Cancel first, so the pipeline never gets a half-captured buffer.
-        self.assertEqual(order, ['cancel', 'release'])
         self.assertTrue(sm.is_paused)
+        return order
+
+    def test_pausing_mid_recording_delivers_what_was_said(self):
+        # Ended like the stop key ends it, and before the stream closes, so
+        # the pipeline gets the whole buffer.
+        self.assertEqual(self._pause_mid_recording(discard=False), ['stop and deliver', 'release'])
+
+    def test_pausing_mid_recording_can_throw_it_away_instead(self):
+        self.assertEqual(self._pause_mid_recording(discard=True), ['cancel', 'release'])
+
+    def test_pause_discard_setting_ships_off_and_rejects_non_booleans(self):
+        import copy
+        import logging
+        from ruamel.yaml import YAML
+        reimport_under(self, fake_platform_modules())
+        from whisper_key.config_manager import validate_config
+        with open(ROOT / 'src' / 'whisper_key' / 'config.defaults.yaml', encoding='utf-8') as f:
+            defaults = YAML().load(f)
+        self.assertIs(defaults['hotkey']['pause_discards_recording'], False,
+                      'by default nothing the user said is lost')
+        config = copy.deepcopy(defaults)
+        config['hotkey']['pause_discards_recording'] = 'yes'
+        with self.assertLogs('test', level='WARNING'):
+            validate_config(config, defaults, logging.getLogger('test'))
+        self.assertIs(config['hotkey']['pause_discards_recording'], False)
+        config['hotkey']['pause_discards_recording'] = True
+        validate_config(config, defaults, logging.getLogger('test'))
+        self.assertIs(config['hotkey']['pause_discards_recording'], True)
+
+    def test_settings_suboption_is_saved_and_never_disabled(self):
+        ui = (ROOT / 'src' / 'whisper_key' / 'settings_ui.py').read_text(encoding='utf-8')
+        self.assertIn("vars_['hotkey.pause_discards_recording']", ui, 'saved with the other settings')
+        # The tray's pause item works without a pause hotkey, so the option
+        # applies then too and must stay changeable.
+        self.assertNotIn("'disabled'", ui[ui.index('def _pause_suboption'):ui.index('_PAUSE_DISCARD_HOVER_TEXT = (')])
+
+    def test_settings_suboption_explains_the_surprising_modes_on_hover(self):
+        try:
+            from whisper_key.settings_ui import _PAUSE_DISCARD_HOVER_TEXT
+        except Exception:
+            self.skipTest('settings_ui not importable on this platform')
+        # The two modes where "pause still transcribes" can surprise.
+        self.assertIn('Continuous mode', _PAUSE_DISCARD_HOVER_TEXT)
+        self.assertIn('Command mode', _PAUSE_DISCARD_HOVER_TEXT)
+        ui = (ROOT / 'src' / 'whisper_key' / 'settings_ui.py').read_text(encoding='utf-8')
+        self.assertIn('_hover_text([checkbox, checkbox.master], _PAUSE_DISCARD_HOVER_TEXT)', ui)
 
     def test_pausing_while_idle_releases_the_mic_and_resuming_reopens_it(self):
         import unittest.mock as mock

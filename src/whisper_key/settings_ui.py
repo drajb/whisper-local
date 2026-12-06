@@ -337,11 +337,12 @@ def _row(tab, path, label, widget_fn, row_index, note=None):
     return w
 
 
-def _check(tab, path, label, var, row_index):
+# `indent` sets a checkbox in from the left, for a sub-option of the row above.
+def _check(tab, path, label, var, row_index, indent=0):
     import tkinter as tk
     parent = tab['inner']
     row_frame = tk.Frame(parent, bg=BG)
-    row_frame.pack(fill='x', padx=(12, 12), pady=2)
+    row_frame.pack(fill='x', padx=(12 + indent, 12), pady=2)
     cb = ttk.Checkbutton(row_frame, text=label, variable=var)
     cb.pack(side='left', anchor='w')
     row_index[path] = {'widgets': [row_frame], 'label': label, 'tab_index': tab['tab_index']}
@@ -558,6 +559,8 @@ def _build_hotkeys_tab(nb, cm, vars_, row_index):
         v = tk.StringVar(master=nb, value=str(_v(cfg, *parts, default='')))
         vars_[path] = v
         _row(tab, path, label, lambda p, var=v: _entry(p, var), row_index, note=notes.get(path))
+        if path == 'hotkey.pause_hotkey':
+            _pause_suboption(nb, tab, cfg, vars_, row_index)
 
     v = tk.BooleanVar(master=nb, value=bool(_v(cfg, 'hotkey', 'double_tap_to_lock', default=False)))
     vars_['hotkey.double_tap_to_lock'] = v
@@ -572,6 +575,73 @@ def _build_hotkeys_tab(nb, cm, vars_, row_index):
 
     _footnote(tab, 'Hotkey changes take effect on next app restart. '
                    'Format: lowercase modifiers separated by + (e.g. "ctrl+win+space").')
+
+
+# The pause hotkey's sub-option: what pausing does to a recording in progress.
+# Sits indented under the pause row so it reads as belonging to it. Always
+# active, even with no pause hotkey set: the tray's pause item still pauses
+# then, and this setting still decides what happens to the recording.
+def _pause_suboption(nb, tab, cfg, vars_, row_index):
+    import tkinter as tk
+    discard = tk.BooleanVar(master=nb, value=bool(_v(cfg, 'hotkey', 'pause_discards_recording', default=False)))
+    vars_['hotkey.pause_discards_recording'] = discard
+    checkbox = _check(tab, 'hotkey.pause_discards_recording',
+                      'When pausing, discard the recording in progress (off: transcribe it)  ⓘ',
+                      discard, row_index, indent=18)
+    _hover_text([checkbox, checkbox.master], _PAUSE_DISCARD_HOVER_TEXT)
+
+
+# What the pause sub-option means in the two modes where it is easy to be
+# surprised by it. Too long for a label, so it is shown on hover.
+_PAUSE_DISCARD_HOVER_TEXT = (
+    "Off: pausing in the middle of a recording ends it like the stop key. "
+    "What you said is transcribed and delivered, then the app pauses.\n\n"
+    "Continuous mode: the app records almost all the time, so pausing "
+    "transcribes whatever the microphone picked up since your last sentence. "
+    "Silence is dropped, but speech or music in the room can end up as text.\n\n"
+    "Command mode: a command you were speaking when you paused is run.\n\n"
+    "On: the recording in progress is thrown away in every mode.\n\n"
+    "A transcription that is already running finishes either way."
+)
+
+
+# Hover text for a setting whose consequences do not fit in its label. Appears
+# under the first widget after a short delay and goes when the pointer leaves.
+def _hover_text(widgets, text):
+    import tkinter as tk
+    anchor = widgets[0]
+    shown = {'window': None, 'timer': None}
+
+    def show():
+        shown['timer'] = None
+        window = tk.Toplevel(anchor)
+        window.wm_overrideredirect(True)
+        try:
+            # The Settings window is topmost; without this the text opens behind it.
+            window.attributes('-topmost', True)
+        except Exception:
+            pass
+        tk.Label(window, text=text, justify='left', wraplength=400, bg=BG2, fg=FG,
+                 relief='solid', bd=1, padx=10, pady=8, font=('Segoe UI', 9)).pack()
+        window.wm_geometry(f"+{anchor.winfo_rootx()}+{anchor.winfo_rooty() + anchor.winfo_height() + 4}")
+        shown['window'] = window
+
+    def hide(_event=None):
+        if shown['timer']:
+            anchor.after_cancel(shown['timer'])
+            shown['timer'] = None
+        if shown['window']:
+            shown['window'].destroy()
+            shown['window'] = None
+
+    def show_soon(_event=None):
+        hide()
+        shown['timer'] = anchor.after(400, show)
+
+    for widget in widgets:
+        widget.bind('<Enter>', show_soon, add='+')
+        widget.bind('<Leave>', hide, add='+')
+        widget.bind('<ButtonPress>', hide, add='+')
 
 
 def _build_postprocess_tab(nb, cm, vars_, row_index):

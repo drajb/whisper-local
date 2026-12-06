@@ -17,6 +17,8 @@ The app keeps the microphone open from startup, so the half second before you pr
 
 To release the microphone completely, pause the app with `Ctrl+Alt+Win` or the tray's **Pause hotkeys and microphone**. The tray icon turns grey, the system's microphone indicator goes off, and a Bluetooth headset switches from mono call quality back to stereo. Press it again to resume.
 
+If you pause in the middle of a recording, what you said so far is still transcribed and delivered. To have it thrown away instead, set `hotkey.pause_discards_recording: true` (Settings → Hotkeys).
+
 ### How do I know the `.exe` I downloaded is genuine?
 Every release `.exe` is built by GitHub Actions straight from this repository, and the build signs a provenance attestation recording the exact file, commit and workflow. Check yours with the [GitHub CLI](https://cli.github.com/):
 
