@@ -54,7 +54,13 @@ SECTIONS = (
         ('hotkey.paste_last_hotkey', 'Paste last dictation', None, 'mono', None),
         ('hotkey.command_hotkey', 'Voice commands', 'Say a phrase from commands.yaml to run it.', 'mono', None),
         ('hotkey.rephrase_hotkey', 'AI rephrase', 'Select text, hold, say how to change it. Needs Ollama.', 'mono', None),
-        ('hotkey.pause_hotkey', 'Pause all hotkeys', None, 'mono', None),
+        ('hotkey.pause_hotkey', 'Pause hotkeys and microphone', 'Also releases the microphone while paused, so '
+         'a Bluetooth headset plays in stereo again. The tray icon turns grey.', 'mono', None),
+        ('hotkey.pause_discards_recording', 'Discard the recording when pausing',
+         'Off: pausing mid-recording ends it like the stop key and delivers the text. In continuous '
+         'mode that is whatever the mic heard since your last sentence; in command mode the command '
+         'runs. On: the recording is thrown away. A transcription already running finishes either way.',
+         'toggle', None),
         ('hotkey.mouse_button', 'Mouse button', 'Hold a mouse button to dictate. x1/x2 are the side buttons. Windows only.', 'select',
          [(MOUSE_OFF, 'Off'), ('middle', 'Middle button'), ('x1', 'Side button (back)'),
           ('x2', 'Side button (forward)'), ('both', 'Either side button')]),

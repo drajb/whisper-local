@@ -12,6 +12,13 @@
 
 Search the source for `urllib`, `requests`, `httpx`, `socket.connect` if you don't believe us. Every entry point is gated.
 
+### Why does my system show the microphone as in use while I'm not dictating?
+The app keeps the microphone open from startup, so the half second before you press the record hotkey is already captured and your first word is never clipped. That audio lives in memory only, about half a second of it at a time, and is thrown away unless you start a recording. Nothing is transcribed, stored or sent while you are not recording.
+
+To release the microphone completely, pause the app with `Ctrl+Alt+Win` or the tray's **Pause hotkeys and microphone**. The tray icon turns grey, the system's microphone indicator goes off, and a Bluetooth headset switches from mono call quality back to stereo. Press it again to resume.
+
+If you pause in the middle of a recording, what you said so far is still transcribed and delivered. To have it thrown away instead, set `hotkey.pause_discards_recording: true` (Settings → Hotkeys).
+
 ### How do I know the `.exe` I downloaded is genuine?
 Every release `.exe` is built by GitHub Actions straight from this repository, and the build signs a provenance attestation recording the exact file, commit and workflow. Check yours with the [GitHub CLI](https://cli.github.com/):
 

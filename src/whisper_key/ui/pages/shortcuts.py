@@ -25,7 +25,8 @@ def hotkey_rows(hk: dict, transforms=()) -> list:
         ('Dictate', 'Paste last dictation', hk.get('paste_last_hotkey'), 'Types your last dictation again.'),
         ('Do more', 'Voice commands', hk.get('command_hotkey'), 'Say a phrase from commands.yaml to run it.'),
         ('Do more', 'AI rephrase', hk.get('rephrase_hotkey'), 'Select text, hold, say how to change it.'),
-        ('Do more', 'Pause all hotkeys', hk.get('pause_hotkey'), 'Press again to turn them back on.'),
+        ('Do more', 'Pause hotkeys and microphone', hk.get('pause_hotkey'),
+         'Releases the microphone too. Press again to turn everything back on.'),
     ]
     mouse = hk.get('mouse_button')
     if mouse in MOUSE_BUTTON_LABELS:
