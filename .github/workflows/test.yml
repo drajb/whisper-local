@@ -28,4 +28,4 @@ jobs:
       # Mac. The hotkey event tap (issue #4) has no other automated coverage.
       - if: runner.os == 'macOS'
         run: pip install pyobjc-framework-Quartz pyobjc-framework-Cocoa
-      - run: python -m unittest tests.test_smoke -v
+      - run: python -m unittest discover -s tests -t . -v

@@ -141,7 +141,7 @@ touches the user's system Python.
 ```
 [ ] Version bumped in pyproject.toml AND CITATION.cff (must match — test enforces it)
 [ ] CHANGELOG.md updated (move [Unreleased] → new version with date)
-[ ] Smoke tests green locally: python -m unittest tests.test_smoke
+[ ] Smoke tests green locally: python -m unittest discover -s tests -t .
 [ ] git tag vX.Y.Z && git push origin master --tags
 [ ] Actions run is green (test → build → build-exe → publish-pypi → github-release)
 [ ] GitHub Release has whisper-local.exe + .sha256 + wheel

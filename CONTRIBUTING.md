@@ -19,7 +19,7 @@ This project is maintained by **Rohit Burani** ([@drajb](https://github.com/draj
 git clone https://github.com/drajb/whisper-local.git
 cd whisper-local
 pip install -e .
-python -m unittest tests.test_smoke
+python -m unittest discover -s tests -t .
 ```
 
 All smoke tests should pass (about 300 at time of writing). CI runs the same suite on Windows, macOS and Linux on every push.
@@ -56,7 +56,7 @@ Anyone can open a pull request from their fork. Keep each pull request to one ch
 
 1. Fork the repo and create a feature branch from `master`
 2. Make your change, keeping commits small and descriptive
-3. Run `python -m unittest tests.test_smoke` and make sure all tests pass
+3. Run `python -m unittest discover -s tests -t .` and make sure all tests pass
 4. Add new tests if you're adding new behaviour
 5. Update `README.md` / `CHANGELOG.md` if the change is user-visible
 6. Open a PR using the [template](.github/PULL_REQUEST_TEMPLATE.md)
