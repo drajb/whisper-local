@@ -4240,6 +4240,7 @@ class OctoberReviewTests(unittest.TestCase):
         cm.paste_pre_paste_delay = 0
         cm.paste_clipboard_restore_delay = 0
         cm.paste_keys = ['ctrl', 'v']
+        cm._clipboard_test_pending = False
         copies = []
         fake_clip = mock.Mock()
         fake_clip.paste.return_value = ''          # an image on the clipboard reads as ''
@@ -4537,6 +4538,87 @@ class OctoberReviewTests(unittest.TestCase):
         state = self._source('state_manager.py')
         self.assertIn("getattr(self.whisper_engine, 'last_error', None)", state)
         self.assertIn('Transcription failed:', state)
+
+
+class ClipboardLazySelfTestTests(unittest.TestCase):
+    def _bare_manager(self, cmod, pending=True):
+        cm = cmod.ClipboardManager.__new__(cmod.ClipboardManager)
+        cm.logger = __import__('logging').getLogger('test')
+        cm.delivery_method = 'paste'
+        cm.paste_preserve_clipboard = False
+        cm.paste_pre_paste_delay = 0
+        cm.paste_clipboard_restore_delay = 0
+        cm.paste_keys = ['ctrl', 'v']
+        cm._clipboard_test_pending = pending
+        return cm
+
+    def test_construction_defers_clipboard_test(self):
+        import unittest.mock as mock
+        import contextlib, io
+        reimport_under(self, fake_platform_modules())
+        import whisper_key.clipboard_manager as cmod
+        fake_clip = mock.Mock()
+        with mock.patch.object(cmod, 'pyperclip', fake_clip), \
+             mock.patch.object(cmod, 'keyboard') as fake_kb, \
+             contextlib.redirect_stdout(io.StringIO()):
+            fake_kb.validate_delivery_method.return_value = 'paste'
+            cm = cmod.ClipboardManager(
+                auto_paste=True, delivery_method='paste', paste_hotkey='ctrl+v',
+                paste_pre_paste_delay=0, paste_preserve_clipboard=False,
+                paste_clipboard_restore_delay=0, type_also_copy_to_clipboard=False,
+                type_auto_enter_delay=0, type_auto_enter_delay_per_100_chars=0,
+                macos_key_simulation_delay=0)
+        fake_clip.paste.assert_not_called()
+        self.assertTrue(cm._clipboard_test_pending)
+
+    def test_first_paste_retries_and_succeeds(self):
+        import unittest.mock as mock
+        import contextlib, io
+        reimport_under(self, fake_platform_modules())
+        import whisper_key.clipboard_manager as cmod
+        cm = self._bare_manager(cmod)
+        fake_clip = mock.Mock()
+        fake_clip.paste.side_effect = [RuntimeError('busy'), RuntimeError('busy'), 'ok']
+        with mock.patch.object(cmod, 'pyperclip', fake_clip), \
+             mock.patch.object(cmod, 'keyboard'), \
+             mock.patch.object(cmod.time, 'sleep') as fake_sleep, \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(cm._clipboard_paste('dictated words'))
+        self.assertEqual(fake_clip.paste.call_count, 3)
+        self.assertEqual(fake_sleep.call_count, 3)
+        self.assertFalse(cm._clipboard_test_pending)
+
+    def test_first_paste_degrades_after_final_failure(self):
+        import unittest.mock as mock
+        import contextlib, io
+        reimport_under(self, fake_platform_modules())
+        import whisper_key.clipboard_manager as cmod
+        cm = self._bare_manager(cmod)
+        fake_clip = mock.Mock()
+        fake_clip.paste.side_effect = RuntimeError('busy')
+        with mock.patch.object(cmod, 'pyperclip', fake_clip), \
+             mock.patch.object(cmod, 'keyboard'), \
+             mock.patch.object(cmod.time, 'sleep'), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(cm._clipboard_paste('dictated words'))
+        self.assertEqual(fake_clip.paste.call_count, cmod._CLIPBOARD_TEST_MAX_ATTEMPTS)
+        fake_clip.copy.assert_not_called()
+        self.assertFalse(cm._clipboard_test_pending)
+
+    def test_later_pastes_skip_the_retry(self):
+        import unittest.mock as mock
+        import contextlib, io
+        reimport_under(self, fake_platform_modules())
+        import whisper_key.clipboard_manager as cmod
+        cm = self._bare_manager(cmod, pending=False)
+        fake_clip = mock.Mock()
+        with mock.patch.object(cmod, 'pyperclip', fake_clip), \
+             mock.patch.object(cmod, 'keyboard'), \
+             mock.patch.object(cmod.time, 'sleep') as fake_sleep, \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(cm._clipboard_paste('dictated words'))
+        fake_clip.paste.assert_not_called()
+        self.assertEqual(fake_sleep.call_count, 1)
 
 
 # ── The standalone .exe (#27, #28) ───────────────────────────────────────────

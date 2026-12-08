@@ -2,6 +2,11 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Windows login autostart no longer exits when the clipboard self-test races startup clipboard contention** (#65). With `delivery_method: "paste"`, the clipboard self-test is now deferred until the first paste and retried up to five times with one-second backoff before degrading gracefully.
+
 ## [0.24.1]
 
 ### Fixed
