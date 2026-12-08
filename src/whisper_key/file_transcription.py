@@ -1,9 +1,8 @@
 # file_transcription.py
-# Transcribe an audio or video file (MacWhisper's core feature, offline):
-# meetings, voice memos, lectures, interviews. faster-whisper decodes the file
-# itself (through PyAV, so mp3/m4a/wav/flac/ogg and mp4/mov/mkv all work) and
-# returns timestamped segments, which export as plain text, SRT or WebVTT
-# subtitles, or Markdown. Used by the Transcribe page and `--transcribe FILE`.
+# Transcribes meetings, voice memos and other audio or video files offline for
+# `--transcribe FILE` and the Transcribe page. PyAV decodes the file with its
+# bundled FFmpeg, the dictation backend transcribes it, and the timestamped
+# segments export as plain text, Markdown, SRT or WebVTT.
 
 import logging
 import threading
@@ -15,6 +14,7 @@ logger = logging.getLogger(__name__)
 AUDIO_EXTENSIONS = ('.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg', '.opus', '.wma', '.webm')
 VIDEO_EXTENSIONS = ('.mp4', '.mov', '.mkv', '.avi', '.m4v', '.wmv')
 FORMATS = ('txt', 'srt', 'vtt', 'md')
+SAMPLE_RATE = 16000  # what every Whisper backend expects
 
 
 @dataclass
@@ -77,18 +77,57 @@ def render(segments, fmt: str, title: str = 'Transcript') -> str:
     return to_txt(segments)
 
 
-# ── Transcription ────────────────────────────────────────────────────────────
+# ── Decoding ─────────────────────────────────────────────────────────────────
 
 def is_supported_file(path) -> bool:
     return Path(path).suffix.lower() in AUDIO_EXTENSIONS + VIDEO_EXTENSIONS
 
 
-# Loads the user's configured model (the same one dictation uses) for a
-# one-off file job, in this process.
+# Decodes any audio or video file to 16 kHz mono float32, which both backends
+# accept. Handing them a path breaks both ways. faster-whisper 1.2.1 passes
+# `metadata_errors` to av.open() and PyAV 19 rejects it, a bug fixed in
+# SYSTRAN/faster-whisper#1495 but not yet released. pywhispercpp converts
+# non-WAV files by running a system `ffmpeg`, which most users don't have.
+def decode_audio(path):
+    import av
+    import numpy as np
+    resampler = av.AudioResampler(format='flt', layout='mono', rate=SAMPLE_RATE)
+    chunks = []
+    with av.open(str(path)) as container:
+        if not container.streams.audio:
+            raise ValueError(f"{Path(path).name} has no audio track")
+        for packet in container.demux(container.streams.audio[0]):
+            try:
+                frames = packet.decode()
+            except av.error.InvalidDataError:
+                continue  # one corrupt packet shouldn't sink a whole recording
+            for frame in frames:
+                chunks.extend(r.to_ndarray().reshape(-1) for r in resampler.resample(frame))
+        # The resampler holds back a few samples until it's flushed.
+        chunks.extend(r.to_ndarray().reshape(-1) for r in resampler.resample(None))
+    if not chunks:
+        return np.zeros(0, dtype=np.float32)
+    return np.concatenate(chunks).astype(np.float32, copy=False)
+
+
+# ── Model ────────────────────────────────────────────────────────────────────
+
+def _backend(config: dict) -> str:
+    return (config.get('whisper', {}) or {}).get('backend') or 'faster_whisper'
+
+
+# Loads the user's configured model on their configured backend (the same
+# pair dictation uses) for a one-off file job, in this process.
 def load_model(config: dict):
+    whisper = config.get('whisper', {}) or {}
+    if _backend(config) == 'whisper_cpp':
+        return _load_whisper_cpp_model(whisper)
+    return _load_faster_whisper_model(whisper)
+
+
+def _load_faster_whisper_model(whisper: dict):
     from faster_whisper import WhisperModel
     from .model_registry import ModelRegistry
-    whisper = config.get('whisper', {}) or {}
     registry = ModelRegistry(whisper.get('models'))
     key = whisper.get('model', 'base')
     try:
@@ -99,40 +138,86 @@ def load_model(config: dict):
                         compute_type=whisper.get('compute_type', 'int8'))
 
 
+# Same model key and thread count as WhisperEngineCpp. Progress printing is
+# off because run_cli and the Transcribe page report progress themselves.
+def _load_whisper_cpp_model(whisper: dict):
+    import os
+    from pywhispercpp.model import Model
+    n_threads = max(1, (os.cpu_count() or 4) - 1)
+    return Model(whisper.get('model', 'base'), n_threads=n_threads,
+                 print_progress=False, print_realtime=False)
+
+
+# ── Transcription ────────────────────────────────────────────────────────────
+
 # Transcribes `path` and returns its segments. on_progress(fraction, segment)
 # is called as each segment arrives; setting `cancel` (a threading.Event)
-# stops between segments by raising Cancelled.
+# stops the job by raising Cancelled. `model` must come from load_model() with
+# the same config, since the backend decides how it's called.
 def transcribe_file(path, config: dict, model=None, on_progress=None,
                     cancel: threading.Event = None) -> list:
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(path)
     whisper = config.get('whisper', {}) or {}
+    audio = decode_audio(path)
+    duration = len(audio) / SAMPLE_RATE
     model = model or load_model(config)
     language = whisper.get('language')
     language = None if language in (None, '', 'auto') else language
+    task = whisper.get('task') if whisper.get('task') in ('transcribe', 'translate') else 'transcribe'
+
+    def report(segment):
+        if on_progress:
+            on_progress(min(1.0, segment.end / duration) if duration else 0.0, segment)
+
+    if _backend(config) == 'whisper_cpp':
+        segments = _transcribe_whisper_cpp(model, audio, language, task, report, cancel)
+    else:
+        segments = _transcribe_faster_whisper(model, audio, whisper, language, task, report, cancel)
+    if on_progress:
+        on_progress(1.0, None)
+    return segments
+
+
+def _transcribe_faster_whisper(model, audio, whisper, language, task, report, cancel) -> list:
     hotwords = whisper.get('hotwords') or None
-    segments_iter, info = model.transcribe(
-        str(path),
+    segments_iter, _info = model.transcribe(
+        audio,
         language=language,
         beam_size=int(whisper.get('beam_size', 5) or 5),
         vad_filter=True,                       # skips long silences in recordings
         hotwords=', '.join(hotwords) if hotwords else None,
-        task=whisper.get('task', 'transcribe') if whisper.get('task') in ('transcribe', 'translate') else 'transcribe',
+        task=task,
     )
-    duration = float(getattr(info, 'duration', 0.0) or 0.0)
     segments = []
-    for raw in segments_iter:
+    for raw in segments_iter:                  # lazy: each step decodes the next segment
         if cancel is not None and cancel.is_set():
             raise Cancelled()
         segment = Segment(float(raw.start), float(raw.end), raw.text)
         segments.append(segment)
-        if on_progress:
-            fraction = min(1.0, segment.end / duration) if duration else 0.0
-            on_progress(fraction, segment)
-    if on_progress:
-        on_progress(1.0, None)
+        report(segment)
     return segments
+
+
+# whisper.cpp times segments in centiseconds (10 ms ticks), so they're
+# divided by 100. language and translate are always sent, as in
+# WhisperEngineCpp: pywhispercpp defaults to 'en' (translating any other
+# language) and keeps params from the previous call.
+def _transcribe_whisper_cpp(model, audio, language, task, report, cancel) -> list:
+    def to_segment(raw):
+        return Segment(raw.t0 / 100.0, raw.t1 / 100.0, raw.text)
+
+    raw_segments = model.transcribe(
+        audio,
+        language=language or 'auto',
+        translate=(task == 'translate'),
+        new_segment_callback=lambda raw: report(to_segment(raw)),
+        abort_callback=(cancel.is_set if cancel is not None else None),
+    )
+    if cancel is not None and cancel.is_set():
+        raise Cancelled()
+    return [to_segment(raw) for raw in raw_segments]
 
 
 # `--transcribe FILE`: transcribes, writes FILE.<fmt> next to it (or to
@@ -148,7 +233,8 @@ def run_cli(path: str, fmt: str = 'txt', output: str = None) -> int:
         print(f"No such file: {source}")
         return 1
     config = ConfigManager(quiet=True).config
-    print(f"Transcribing {source.name} with the '{config.get('whisper', {}).get('model', 'base')}' model…")
+    model_key = config.get('whisper', {}).get('model', 'base')
+    print(f"Transcribing {source.name} with the '{model_key}' model ({_backend(config)})…")
 
     def progress(fraction, _segment):
         print(f"\r   {fraction * 100:5.1f}%", end='', flush=True)

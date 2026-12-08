@@ -31,6 +31,7 @@ from .config_manager import ConfigManager
 from .terminal_title import TerminalTitle
 from .instance_manager import cleanup_pid_file, guard_against_multiple_instances
 from .utils import get_user_app_data_path, get_version
+from .file_transcription import FORMATS
 # The audio, model, tray and hotkey stacks are imported inside the functions
 # that build them, not here. Most --flags never need them, and the model stack
 # (faster_whisper, ctranslate2) is the slowest import in the app, so --version,
@@ -324,6 +325,64 @@ def shutdown_app(hotkey_listener, state_manager, logger: logging.Logger):
     if state_manager:
         state_manager.shutdown()
 
+# The command-line interface, separate from main() so tests can parse
+# arguments without starting the app.
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--test', action='store_true', help='Run as separate test instance')
+    parser.add_argument('--doctor', action='store_true', help='Run diagnostics and exit')
+    parser.add_argument('--version', action='store_true', help='Print version and exit')
+    parser.add_argument('--quit', action='store_true', help='Stop a running instance and exit')
+    parser.add_argument('--export-settings', metavar='PATH', help='Export user settings + commands to a directory')
+    parser.add_argument('--import-settings', metavar='PATH', help='Restore user settings + commands from an export directory')
+    parser.add_argument('--stats', action='store_true', help='Show transcription stats and exit')
+    parser.add_argument('--setup', action='store_true', help='Run interactive setup wizard')
+    parser.add_argument('--export-transcripts', metavar='PATH', help='Export transcription history to .txt / .md / .csv')
+    parser.add_argument('--import-vocab', metavar='PATH', help='Scan a folder for terms and merge into whisper.hotwords')
+    parser.add_argument('--add-word', metavar='WORD', help='Add a word to your hotwords dictionary')
+    parser.add_argument('--remove-word', metavar='WORD', help='Remove a word from your hotwords dictionary')
+    parser.add_argument('--list-dictionary', action='store_true', help='Show all words in your hotwords dictionary')
+    parser.add_argument('--hub', metavar='PAGE', nargs='?', const='home',
+                        help='Open the Whisper Local window (optionally at a page: home, history, '
+                             'notes, transcribe, dictionary, snippets, style, settings, shortcuts, help)')
+    parser.add_argument('--settings', action='store_true', help='Open the window at Settings')
+    parser.add_argument('--history', action='store_true', help='Open the window at History')
+    parser.add_argument('--notes', action='store_true', help='Open the window at Notes')
+    # Internal: how window_launcher opens a Tk window in its own process where Tk
+    # must own the main thread (macOS). Not meant to be typed by users.
+    parser.add_argument('--window', choices=('add-word', 'fallback'), help=argparse.SUPPRESS)
+    parser.add_argument('--enable-autostart', action='store_true', help='Launch Whisper Local automatically at login')
+    parser.add_argument('--disable-autostart', action='store_true', help='Stop launching at login')
+    parser.add_argument('--selftest', action='store_true', help='Run automated self-test (mic, model, transcription, clipboard)')
+    parser.add_argument('--cheat-sheet', action='store_true', help='Open the window at Shortcuts (your hotkeys)')
+    parser.add_argument('--bundle-logs', metavar='PATH', nargs='?', const='', help='Create a redacted diagnostic zip for bug reports')
+    parser.add_argument('--serve', action='store_true', help='Run a local OpenAI-compatible Whisper API server')
+    parser.add_argument('--serve-host', default='127.0.0.1', help='Server bind host (default: 127.0.0.1)')
+    parser.add_argument('--serve-port', type=int, default=7777, help='Server bind port (default: 7777)')
+    parser.add_argument('--uninstall', action='store_true',
+                        help='Remove settings, data, autostart entry and (optionally) downloaded models')
+    parser.add_argument('--export-model', metavar='DEST', nargs='?', const='',
+                        help='Copy the configured model into a portable folder for an offline '
+                             'machine (defaults to your Desktop)')
+    parser.add_argument('--import-model', metavar='SRC',
+                        help='Install a model folder produced by --export-model and make it active')
+    parser.add_argument('--keep-in-place', action='store_true',
+                        help='With --import-model: reference the folder where it is (e.g. a network share) instead of copying')
+    parser.add_argument('--transcribe-system', metavar='SECONDS', nargs='?', const=10, type=int,
+                        help='Transcribe N seconds of system audio / loopback (default 10). '
+                             'Needs the loopback extra: pip install whisper-local[loopback]. EXPERIMENTAL.')
+    # Declaring --transcribe also stops argparse's prefix matching from
+    # reading it as --transcribe-system, which used to start a loopback
+    # capture when given a number.
+    parser.add_argument('--transcribe', metavar='FILE',
+                        help='Transcribe an audio or video file with your configured model and backend')
+    parser.add_argument('--format', choices=FORMATS,
+                        help='With --transcribe: transcript format (default: txt)')
+    parser.add_argument('--output', metavar='PATH',
+                        help='With --transcribe: where to write the transcript (default: next to FILE)')
+    return parser
+
+
 def main():
     # Under pythonw.exe (windowless launch — autostart shortcuts, the pyapp .exe
     # before it allocates a console, etc.) there is no console, so sys.stdout and
@@ -348,54 +407,7 @@ def main():
         except Exception:
             pass
 
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--test', action='store_true', help='Run as separate test instance')
-    parser.add_argument('--doctor', action='store_true', help='Run diagnostics and exit')
-    parser.add_argument('--version', action='store_true', help='Print version and exit')
-    parser.add_argument('--quit', action='store_true', help='Stop a running instance and exit')
-    parser.add_argument('--export-settings', metavar='PATH', help='Export user settings + commands to a directory')
-    parser.add_argument('--import-settings', metavar='PATH', help='Restore user settings + commands from an export directory')
-    parser.add_argument('--stats', action='store_true', help='Show transcription stats and exit')
-    parser.add_argument('--setup', action='store_true', help='Run interactive setup wizard')
-    parser.add_argument('--export-transcripts', metavar='PATH', help='Export transcription history to .txt / .md / .csv')
-    parser.add_argument('--import-vocab', metavar='PATH', help='Scan a folder for terms and merge into whisper.hotwords')
-    parser.add_argument('--add-word', metavar='WORD', help='Add a word to your hotwords dictionary')
-    parser.add_argument('--remove-word', metavar='WORD', help='Remove a word from your hotwords dictionary')
-    parser.add_argument('--list-dictionary', action='store_true', help='Show all words in your hotwords dictionary')
-    parser.add_argument('--hub', metavar='PAGE', nargs='?', const='home',
-                        help='Open the Whisper Local window (optionally at a page: home, history, '
-                             'notes, transcribe, dictionary, snippets, style, settings, shortcuts, help)')
-    parser.add_argument('--settings', action='store_true', help='Open the window at Settings')
-    parser.add_argument('--history', action='store_true', help='Open the window at History')
-    parser.add_argument('--notes', action='store_true', help='Open the window at Notes')
-    parser.add_argument('--transcribe', metavar='FILE',
-                        help='Transcribe an audio or video file and save the text next to it')
-    parser.add_argument('--format', default='txt', choices=('txt', 'srt', 'vtt', 'md'),
-                        help='With --transcribe: output format (default txt)')
-    parser.add_argument('--output', metavar='PATH', help='With --transcribe: where to write the result')
-    # Internal: how window_launcher opens a Tk window in its own process where Tk
-    # must own the main thread (macOS). Not meant to be typed by users.
-    parser.add_argument('--window', choices=('add-word', 'fallback'), help=argparse.SUPPRESS)
-    parser.add_argument('--enable-autostart', action='store_true', help='Launch Whisper Local automatically at login')
-    parser.add_argument('--disable-autostart', action='store_true', help='Stop launching at login')
-    parser.add_argument('--selftest', action='store_true', help='Run automated self-test (mic, model, transcription, clipboard)')
-    parser.add_argument('--cheat-sheet', action='store_true', help='Open the window at Shortcuts (your hotkeys)')
-    parser.add_argument('--bundle-logs', metavar='PATH', nargs='?', const='', help='Create a redacted diagnostic zip for bug reports')
-    parser.add_argument('--serve', action='store_true', help='Run a local OpenAI-compatible Whisper API server')
-    parser.add_argument('--serve-host', default='127.0.0.1', help='Server bind host (default: 127.0.0.1)')
-    parser.add_argument('--serve-port', type=int, default=7777, help='Server bind port (default: 7777)')
-    parser.add_argument('--uninstall', action='store_true',
-                        help='Remove settings, data, autostart entry and (optionally) downloaded models')
-    parser.add_argument('--export-model', metavar='DEST', nargs='?', const='',
-                        help='Copy the configured model into a portable folder for an offline '
-                             'machine (defaults to your Desktop)')
-    parser.add_argument('--import-model', metavar='SRC',
-                        help='Install a model folder produced by --export-model and make it active')
-    parser.add_argument('--keep-in-place', action='store_true',
-                        help='With --import-model: reference the folder where it is (e.g. a network share) instead of copying')
-    parser.add_argument('--transcribe-system', metavar='SECONDS', nargs='?', const=10, type=int,
-                        help='Transcribe N seconds of system audio / loopback (default 10). '
-                             'Needs the loopback extra: pip install whisper-local[loopback]. EXPERIMENTAL.')
+    parser = build_arg_parser()
     args = parser.parse_args()
 
     # '' means the flag was given with no path → export_model picks the default.
@@ -414,6 +426,13 @@ def main():
     if args.transcribe_system is not None:  # 0 is a valid (if silly) value; None = flag absent
         from .system_audio import run_cli
         sys.exit(run_cli(args.transcribe_system))
+
+    if (args.format or args.output) and not args.transcribe:
+        parser.error('--format and --output only apply with --transcribe FILE')
+
+    if args.transcribe:
+        from .file_transcription import run_cli as transcribe_file_cli
+        sys.exit(transcribe_file_cli(args.transcribe, args.format or 'txt', args.output))
 
     if args.version:
         print(f"whisper-local {get_version()}")
@@ -475,9 +494,6 @@ def main():
         from .ui.hub import open_hub
         sys.exit(open_hub(hub_page))
 
-    if args.transcribe:
-        from .file_transcription import run_cli
-        sys.exit(run_cli(args.transcribe, args.format, args.output))
 
     if args.enable_autostart:
         from . import autostart
