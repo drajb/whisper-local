@@ -12,6 +12,10 @@ import pyperclip
 from .platform import keyboard
 from .utils import parse_hotkey
 
+_CLIPBOARD_TEST_MAX_ATTEMPTS = 5
+_CLIPBOARD_TEST_RETRY_DELAY = 1.0
+
+
 class ClipboardManager:
     def __init__(self, auto_paste, delivery_method, paste_hotkey,
                  paste_pre_paste_delay, paste_preserve_clipboard,
@@ -31,18 +35,27 @@ class ClipboardManager:
         self.type_auto_enter_delay = type_auto_enter_delay
         self.type_auto_enter_delay_per_100_chars = type_auto_enter_delay_per_100_chars
         keyboard.set_delay(macos_key_simulation_delay)
-        if self.delivery_method == "paste":
-            self._test_clipboard_access()
+        self._clipboard_test_pending = self.delivery_method == "paste"
         self._print_status()
 
-    def _test_clipboard_access(self):
-        try:
-            pyperclip.paste()
-            self.logger.info("Clipboard access test successful")
-
-        except Exception as e:
-            self.logger.error(f"Clipboard access test failed: {e}")
-            raise
+    def _test_clipboard_access(self) -> bool:
+        last_error = None
+        for attempt in range(1, _CLIPBOARD_TEST_MAX_ATTEMPTS + 1):
+            try:
+                pyperclip.paste()
+                self.logger.info("Clipboard access test successful")
+                return True
+            except Exception as e:
+                last_error = e
+                self.logger.warning(
+                    f"Clipboard access test failed (attempt {attempt}/{_CLIPBOARD_TEST_MAX_ATTEMPTS}): {e}"
+                )
+                if attempt < _CLIPBOARD_TEST_MAX_ATTEMPTS:
+                    time.sleep(_CLIPBOARD_TEST_RETRY_DELAY)
+        self.logger.warning(
+            f"Clipboard unavailable after {_CLIPBOARD_TEST_MAX_ATTEMPTS} attempts ({last_error})"
+        )
+        return False
 
     def _print_status(self):
         hotkey_display = self.paste_hotkey.upper()
@@ -127,6 +140,10 @@ class ClipboardManager:
             return False
 
     def _clipboard_paste(self, text: str) -> bool:
+        if self._clipboard_test_pending:
+            self._clipboard_test_pending = False
+            if not self._test_clipboard_access():
+                return False
         try:
             original_content = None
             if self.paste_preserve_clipboard:
