@@ -2714,7 +2714,8 @@ class UserReportedSeptemberTests(unittest.TestCase):
     # it closes, so there is no daemon thread for sys.exit to kill.
     def test_history_cli_blocks_until_the_window_closes(self):
         source = (ROOT / 'src' / 'whisper_key' / 'main.py').read_text(encoding='utf-8')
-        block = source[source.index('hub_page = '):source.index('if args.transcribe:')]
+        start = source.index('hub_page = ')
+        block = source[start:source.index('sys.exit(', start) + 40]
         self.assertIn('sys.exit(open_hub(hub_page))', block)
         hub = (ROOT / 'src' / 'whisper_key' / 'ui' / 'hub.py').read_text(encoding='utf-8')
         self.assertIn('Hub(page).run()', hub)
