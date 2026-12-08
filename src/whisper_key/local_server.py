@@ -73,7 +73,7 @@ def _build_engine():
     from .config_manager import ConfigManager
     from .model_registry import ModelRegistry
     from .voice_activity_detection import VadManager
-    from .whisper_engine import WhisperEngine
+    from .engine_factory import create_whisper_engine
 
     cm = ConfigManager(quiet=True)
     whisper_cfg = cm.get_whisper_config()
@@ -91,29 +91,9 @@ def _build_engine():
     )
 
     backend = whisper_cfg.get('backend', 'faster_whisper')
-    if backend == 'whisper_cpp':
-        from .whisper_engine_cpp import WhisperEngineCpp
-        engine = WhisperEngineCpp(
-            model_key=whisper_cfg['model'], device=whisper_cfg['device'],
-            compute_type=whisper_cfg['compute_type'],
-            language=whisper_cfg.get('language', 'auto'),
-            beam_size=whisper_cfg.get('beam_size', 5),
-            initial_prompt=whisper_cfg.get('initial_prompt', ''),
-            hotwords=whisper_cfg.get('hotwords', []),
-            task=whisper_cfg.get('task', 'transcribe'),
-            vad_manager=vad_manager, model_registry=registry,
-        )
-    else:
-        engine = WhisperEngine(
-            model_key=whisper_cfg['model'], device=whisper_cfg['device'],
-            compute_type=whisper_cfg['compute_type'],
-            language=whisper_cfg.get('language', 'auto'),
-            beam_size=whisper_cfg.get('beam_size', 5),
-            initial_prompt=whisper_cfg.get('initial_prompt', ''),
-            hotwords=whisper_cfg.get('hotwords', []),
-            task=whisper_cfg.get('task', 'transcribe'),
-            vad_manager=vad_manager, model_registry=registry,
-        )
+    # The "languages you speak" list is a dictation setting; an API request
+    # names its own language, or leaves detection open across all of them.
+    engine = create_whisper_engine({**whisper_cfg, 'languages': None}, vad_manager, registry)
     print(f"   Backend = {backend}  ·  model = {whisper_cfg['model']}  ·  device = {whisper_cfg['device']}")
     return engine
 

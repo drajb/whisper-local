@@ -57,11 +57,18 @@ class ModelRegistry:
             return os.path.join(userprofile, '.cache', 'huggingface', 'hub')
         return os.path.join(os.path.expanduser('~'), '.cache', 'huggingface', 'hub')
 
-    def is_model_cached(self, key: str) -> bool:
+    # `cache_folder` lets a backend that downloads its own build of a model
+    # (openvino) ask about that folder; by default the registry's
+    # faster-whisper folder for the key is checked.
+    def is_model_cached(self, key: str, cache_folder: str = None) -> bool:
         model = self.get_model(key)
         if model and model.is_local_path:
-            return os.path.exists(os.path.join(model.source, 'model.bin'))
-        cache_folder = self.get_cache_folder(key)
+            # Either format counts: an imported folder holds CTranslate2 or
+            # OpenVINO weights, and model_transfer knows the file names.
+            from .model_transfer import WEIGHT_FILES
+            return any(os.path.exists(os.path.join(model.source, weights))
+                       for weights in WEIGHT_FILES)
+        cache_folder = cache_folder or self.get_cache_folder(key)
         if not cache_folder:
             return False
         return os.path.exists(os.path.join(self.get_hf_cache_path(), cache_folder))

@@ -59,6 +59,22 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and th
   - A recording started while the microphone is still opening, right after a
     resume, waits for it. The start sound plays once the microphone delivers
     audio, so it always means "speak now" and no first word is clipped.
+### Added
+- **Intel GPU acceleration via a new OpenVINO backend.** CTranslate2 only
+  speaks CUDA/ROCm, so Intel Arc cards and Core Ultra iGPUs were stuck on CPU.
+  `pip install "whisper-local[openvino]"` plus `backend: openvino`,
+  `device: gpu` runs Whisper through `openvino_genai.WhisperPipeline` on the
+  Intel GPU — measured on an Arc Pro 140T iGPU, `medium` transcribes a 17 s
+  recording in ~1.5 s, 5.4x faster than the default backend on CPU. Only the
+  standard Intel graphics driver is required (no oneAPI, no toolkits). Models
+  download pre-converted (int8/fp16) from HuggingFace; `--export-model` /
+  `--import-model` support the new format for offline machines; `--doctor`
+  reports OpenVINO devices, and `--selftest`, `--serve` and
+  `--transcribe-system` run on the backend too. `device: npu` and `auto` are
+  accepted as experimental options. Limitations: greedy decoding only
+  (upstream), the `distil-*` models have no OpenVINO variant, and
+  `whisper.languages` is not supported (auto-detection covers all languages).
+  See [docs/gpu-setup.md](docs/gpu-setup.md#intel-openvino).
 
 ## [0.24.1]
 

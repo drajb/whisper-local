@@ -162,44 +162,22 @@ def setup_streaming(streaming_config, model_registry):
     )
 
 def setup_whisper_engine(whisper_config, vad_manager, model_registry, log_transcriptions=False, config_manager=None):
-    from .whisper_engine import WhisperEngine
+    from .engine_factory import create_whisper_engine, gpu_failure_is_recoverable
     backend = whisper_config.get('backend', 'faster_whisper')
 
-    if backend == 'whisper_cpp':
-        from .whisper_engine_cpp import WhisperEngineCpp
-        return WhisperEngineCpp(
-            model_key=whisper_config['model'],
-            device=whisper_config['device'],
-            compute_type=whisper_config['compute_type'],
-            language=whisper_config['language'],
-            beam_size=whisper_config['beam_size'],
-            initial_prompt=whisper_config.get('initial_prompt', ''),
-            hotwords=whisper_config.get('hotwords', []),
-            task=whisper_config.get('task', 'transcribe'),
-            vad_manager=vad_manager,
-            model_registry=model_registry,
-            log_transcriptions=log_transcriptions,
-            languages=whisper_config.get('languages'),
-        )
-
     try:
-        return WhisperEngine(
-            model_key=whisper_config['model'],
-            device=whisper_config['device'],
-            compute_type=whisper_config['compute_type'],
-            language=whisper_config['language'],
-            beam_size=whisper_config['beam_size'],
-            initial_prompt=whisper_config.get('initial_prompt', ''),
-            hotwords=whisper_config.get('hotwords', []),
-            task=whisper_config.get('task', 'transcribe'),
-            vad_manager=vad_manager,
-            model_registry=model_registry,
-            log_transcriptions=log_transcriptions,
-            languages=whisper_config.get('languages'),
-        )
+        return create_whisper_engine(whisper_config, vad_manager, model_registry, log_transcriptions)
     except RuntimeError as e:
-        if whisper_config['device'] != 'cuda' or not config_manager:
+        # The recoverable ones get the GPU prompt: re-run GPU setup, or continue
+        # this session on CPU.
+        if not config_manager or not gpu_failure_is_recoverable(backend, whisper_config['device']):
             raise
+        if backend == 'openvino' and isinstance(e.__cause__, ImportError):
+            # openvino-genai itself is missing (e.g. a rebuilt venv). Retrying
+            # the openvino backend on CPU would raise the exact same error, so
+            # the "continue on CPU" session falls back to the default engine.
+            # The "re-run GPU setup" option still reinstalls the package.
+            whisper_config['backend'] = 'faster_whisper'
         return _handle_gpu_failure(e, whisper_config, vad_manager, model_registry, log_transcriptions, config_manager)
 
 def setup_clipboard_manager(clipboard_config):
