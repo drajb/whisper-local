@@ -6,6 +6,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and th
 
 ### Fixed
 - **Windows login autostart no longer exits when the clipboard self-test races startup clipboard contention** (#65). With `delivery_method: "paste"`, the clipboard self-test is now deferred until the first paste and retried up to five times with one-second backoff before degrading gracefully.
+- **Transcribing a file crashed with a `TypeError`** (#59). faster-whisper
+  1.2.1 passes an argument to PyAV that PyAV 19 removed, so a fresh install
+  could not decode any file. PyAV is now capped below 19 until a
+  faster-whisper release includes the upstream fix
+  (SYSTRAN/faster-whisper#1495). Live dictation was never affected. Thanks
+  @magicprinc for the report and the diagnosis.
 
 ## [0.24.1]
 

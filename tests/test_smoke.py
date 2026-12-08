@@ -159,6 +159,48 @@ class VersionMetadataTests(unittest.TestCase):
         self.assertNotIn("check_for_updates", main_src)
 
 
+class AvDependencyTests(unittest.TestCase):
+    # faster-whisper 1.2.1 passes metadata_errors= to av.open(), which PyAV 19
+    # removed, so decoding any file path raised a TypeError (#59). Keep the cap
+    # in CI too so Dependabot cannot widen av to 19+ before faster-whisper is bumped.
+    def test_av_capped_below_19(self):
+        import re
+        import tomllib
+        with open(ROOT / "pyproject.toml", "rb") as f:
+            deps = tomllib.load(f)["project"]["dependencies"]
+        av = [d.replace(" ", "") for d in deps
+              if re.match(r"av(?:\s|$|[<>=!~;\[])", d.strip(), re.IGNORECASE)]
+        self.assertEqual(len(av), 1, f"expected one av requirement, got {av}")
+        self.assertRegex(
+            av[0], r"<19(?:[^\d]|$)",
+            f"PyAV must stay <19 until faster-whisper ships SYSTRAN/faster-whisper#1495 (#59); got {av[0]}",
+        )
+
+    # Runs only where faster-whisper and PyAV are installed (not in the lean CI
+    # job): decodes a short WAV by path, the call that failed in #59.
+    def test_decode_audio_accepts_a_file_path(self):
+        import tempfile
+        import wave
+        try:
+            import numpy as np
+            from faster_whisper.audio import decode_audio
+        except ImportError:
+            self.skipTest("faster-whisper / PyAV not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tone.wav"
+            t = np.arange(16000) / 16000
+            pcm = (0.2 * np.sin(2 * np.pi * 440 * t) * 32767).astype(np.int16)
+            with wave.open(str(path), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(16000)
+                w.writeframes(pcm.tobytes())
+            audio = decode_audio(str(path), sampling_rate=16000)
+        self.assertEqual(audio.shape, (16000,))
+        self.assertEqual(audio.dtype, np.float32)
+        self.assertGreater(float(np.abs(audio).max()), 0.1)
+
+
 class VoiceCommandsDefaultsTests(unittest.TestCase):
     def test_no_registry_writes_in_defaults(self):
         defaults = (ROOT / "src" / "whisper_key" / "commands.defaults.yaml").read_text(encoding="utf-8")
