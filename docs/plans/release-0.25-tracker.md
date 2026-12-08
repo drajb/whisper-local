@@ -11,11 +11,11 @@ decision for the maintainer, not taken autonomously).
 
 | PR | Author | What | Decision | Status |
 |---|---|---|---|---|
-| #66 | klajdo-f | Clipboard self-test no longer kills login autostart (#65) | Merge after review | todo |
-| #62 | cajcodes | Cap PyAV below 19 (#59) | Merge: belt and braces next to our own PyAV decoding | todo |
-| #64 | Syncriix | Pause releases the microphone | Review, merge, port its Settings/cheat-sheet bits to the hub | todo |
-| #63 | Syncriix | OpenVINO backend for Intel GPUs | Review the default-path changes closely; merge as opt-in | todo |
-| fork | JosephAyo | `--transcribe` decoded with PyAV, any backend (#58) | Merge the branch (keeps authorship) into the hub's Transcribe | todo |
+| #66 | klajdo-f | Clipboard self-test no longer kills login autostart (#65) | Merge after review | done |
+| #62 | cajcodes | Cap PyAV below 19 (#59) | Merge: belt and braces next to our own PyAV decoding | done |
+| #64 | Syncriix | Pause releases the microphone | Review, merge, port its Settings/cheat-sheet bits to the hub | done (Settings/Shortcuts ported to the hub) |
+| #63 | Syncriix | OpenVINO backend for Intel GPUs | Review the default-path changes closely; merge as opt-in | done |
+| fork | JosephAyo | `--transcribe` decoded with PyAV, any backend (#58) | Merge the branch (keeps authorship) into the hub's Transcribe | done |
 
 ## Issues
 
@@ -46,7 +46,7 @@ decision for the maintainer, not taken autonomously).
 
 ## Release checklist
 
-- [ ] Hub redesign merged to master
+- [x] Hub redesign merged to master
 - [ ] All of the above merged, tests green locally and in the CI-like env
 - [ ] CI green on Windows, macOS, Linux
 - [ ] Docs: README, CHANGELOG, project index, troubleshooting, FAQ
