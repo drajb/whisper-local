@@ -52,8 +52,15 @@ whisper: # Whisper AI Model Settings
     # Transcription quality settings
     beam_size: 5 # Higher = more accurate but slower (1-10)
 
-    # Initial prompt to guide transcription style, language variant, or script
+    # Initial prompt to guide transcription style, language variant, or script.
+    # Keep it short: on a short clip Whisper can echo a long prompt back as text.
     initial_prompt: ""
+
+    # Catches invented text: a short clip that comes back as a long paragraph,
+    # or as one phrase repeated over and over. The clip is decoded again
+    # without the initial prompt and hotwords (the usual source), and any
+    # repeated loop is collapsed. faster-whisper backend.
+    hallucination_guard: true
 
     # Custom hotwords — words the model should favor during transcription
     # Useful for names, technical terms, or domain-specific vocabulary

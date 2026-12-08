@@ -142,6 +142,12 @@ def postprocess(text: str, config: dict) -> str:
     if _on(config.get('remove_repeated_words')):
         text = dictation_cleanup.remove_repeated_words(text)
 
+    # The period Whisper adds on its own goes before spoken cues are applied,
+    # so a period the user SAID at the end ("...java dot util period") is kept
+    # (issue #56). Stripping it afterwards removed both.
+    if _on(config.get('strip_trailing_period')):
+        text = _strip_trailing_period(text)
+
     if _on(config.get('inline_formatting')):
         text = _apply_inline_formatting(text, config)
 
@@ -167,7 +173,10 @@ def postprocess(text: str, config: dict) -> str:
     if isinstance(replacements, (list, tuple)) and replacements:
         text = _apply_replacements(text, replacements)
 
-    if _on(config.get('strip_filler_words')):
+    # The filler list is English sounds; in German "um" is a word ("um 15
+    # Uhr"), and in SQL it can be an alias (issue #56). So fillers go only when
+    # the dictation was English, or its language isn't known.
+    if _on(config.get('strip_filler_words')) and config.get('_language') in (None, '', 'en'):
         text = _strip_fillers(text)
 
     became_list = False
@@ -187,9 +196,6 @@ def postprocess(text: str, config: dict) -> str:
     text, whole_snippet = expand_snippets(text, config.get('snippets'))
     if whole_snippet:
         return text
-
-    if _on(config.get('strip_trailing_period')):
-        text = _strip_trailing_period(text)
 
     if _on(config.get('capitalize_first')):
         text = _capitalize_first(text)

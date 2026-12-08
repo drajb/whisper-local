@@ -55,7 +55,8 @@ class WhisperEngine:
                  vad_manager = None,
                  model_registry = None,
                  log_transcriptions: bool = False,
-                 languages: list = None):
+                 languages: list = None,
+                 hallucination_guard: bool = True):
 
         self.model_key = model_key
         self.device = device
@@ -86,6 +87,8 @@ class WhisperEngine:
         # Set when the last recording was confidently in a language outside
         # that list; the pipeline offers to add it.
         self.last_language_outsider = None
+        # Retries a result that looks invented (see hallucination_guard.py).
+        self.hallucination_guard = hallucination_guard
 
         self._load_model()
     
@@ -226,6 +229,30 @@ class WhisperEngine:
     # An optional VAD pre-check short-circuits silent clips so we don't pay for a
     # full decode on an accidental hotkey press. Callers rely on this contract —
     # whisper_engine_cpp and system_audio both feed it the same array shape.
+    # A short clip that comes back as a long paragraph, or as one phrase over
+    # and over, is Whisper inventing text, usually from the initial prompt or
+    # hotwords (issue #57). Decode it again without them, keep whichever result
+    # is believable, and collapse any loop that is left.
+    def _guard_against_invention(self, audio_data, text, info, transcribe_kwargs):
+        from .hallucination_guard import suspicion, collapse_loops
+        duration = len(audio_data) / 16000.0
+        reason = suspicion(text, duration)
+        if not reason:
+            return text, info
+        self.logger.warning(f"Transcript looks invented ({reason}); decoding again without "
+                            "the prompt and hotwords")
+        retry_kwargs = {k: v for k, v in transcribe_kwargs.items()
+                        if k not in ('initial_prompt', 'hotwords')}
+        try:
+            segments, retry_info = self.model.transcribe(audio_data, **retry_kwargs)
+            retry_text = "".join(segment.text for segment in segments).strip()
+        except Exception as e:
+            self.logger.warning(f"Retry failed, keeping the first result: {e}")
+            retry_text, retry_info = '', info
+        if retry_text and (not suspicion(retry_text, duration) or len(retry_text) < len(text)):
+            text, info = retry_text, retry_info
+        return collapse_loops(text), info
+
     def transcribe_audio(self,
                          audio_data: np.ndarray) -> Optional[str]:
         if self.model is None:
@@ -237,6 +264,7 @@ class WhisperEngine:
 
         self.last_error = None
         self.last_language_outsider = None
+        self.last_language = None
         try:
             speech_detected = True
             if self.vad_manager and self.vad_manager.is_available():
@@ -271,11 +299,10 @@ class WhisperEngine:
 
             segments, info = self.model.transcribe(audio_data, **transcribe_kwargs)
             
-            transcribed_text = ""
-            for segment in segments:
-                transcribed_text += segment.text
-            
-            transcribed_text = transcribed_text.strip()
+            transcribed_text = "".join(segment.text for segment in segments).strip()
+            if getattr(self, 'hallucination_guard', True) and transcribed_text:
+                transcribed_text, info = self._guard_against_invention(
+                    audio_data, transcribed_text, info, transcribe_kwargs)
             
             end_time = time.time()
             transcription_time = end_time - start_time
@@ -283,6 +310,9 @@ class WhisperEngine:
             
             # Log some info about what we transcribed
             detected_language = info.language
+            # Read by the pipeline: some cleanup (English filler words) only
+            # makes sense for the language that was actually spoken.
+            self.last_language = detected_language
             confidence = info.language_probability
             self.logger.info(f"Transcription complete. Language: {detected_language} (confidence: {confidence:.2f}) - Time: {transcription_time:.2f}s")
             if self.log_transcriptions:

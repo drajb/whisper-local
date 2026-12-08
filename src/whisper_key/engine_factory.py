@@ -48,7 +48,8 @@ def create_whisper_engine(whisper_config, vad_manager=None, model_registry=None,
         return WhisperEngineCpp(**engine_kwargs)
 
     from .whisper_engine import WhisperEngine
-    return WhisperEngine(**engine_kwargs)
+    return WhisperEngine(**engine_kwargs,
+                         hallucination_guard=bool(whisper_config.get('hallucination_guard', True)))
 
 
 # Whether a failed model load was a GPU setup problem that falling back to CPU

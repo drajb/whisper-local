@@ -22,27 +22,27 @@ decision for the maintainer, not taken autonomously).
 | # | Area | Plan | Status |
 |---|---|---|---|
 | 40 | Right Alt push-to-talk | Needs a low-level keyboard hook backend; too large for this release. Reply with the plan | held (scope) |
-| 41 | Auto-send veto | Global `clipboard.allow_auto_send`; shipped chat rule no longer presses Enter | todo |
-| 42 | Paste target | Remember the foreground window at recording start; if focus moved, deliver to the capture window instead | todo |
-| 43 | Self-test | Fail when the engine reports an error | todo |
-| 44 | Self-test clipboard | Skip the write test when the clipboard holds non-text formats; restore only our marker | todo |
-| 45 | `--serve` languages | Pass `whisper.languages` through | todo |
-| 46 | NO_PROXY wildcards | Normalise `*.host` entries before downloads | todo |
-| 47 | Doctor voice commands | Say "disabled" when they are | todo |
-| 48 | Doctor model check | Reject empty/incomplete model folders | todo |
+| 41 | Auto-send veto | Global `clipboard.allow_auto_send`; shipped chat rule no longer presses Enter | in progress (agent C, worktree branch, not merged) |
+| 42 | Paste target | Remember the foreground window at recording start; if focus moved, deliver to the capture window instead | in progress (agent C, worktree branch, not merged) |
+| 43 | Self-test | Fail when the engine reports an error | in progress (agent A, worktree branch, not merged) |
+| 44 | Self-test clipboard | Skip the write test when the clipboard holds non-text formats; restore only our marker | in progress (agent A, worktree branch, not merged) |
+| 45 | `--serve` languages | Pass `whisper.languages` through | in progress (agent A, worktree branch, not merged) |
+| 46 | NO_PROXY wildcards | Normalise `*.host` entries before downloads | in progress (agent D, worktree branch, not merged) |
+| 47 | Doctor voice commands | Say "disabled" when they are | in progress (agent A, worktree branch, not merged) |
+| 48 | Doctor model check | Reject empty/incomplete model folders | in progress (agent A, worktree branch, not merged) |
 | 49 | Overlay menu tick | Refresh the tray menu after a change; overlay position in Settings | todo |
-| 50 | Local model source dropped | Keep `whisper.models.<key>` overrides on save | todo |
-| 51 | Ctrl+Win opens Start | Send a mask key while a Win chord is held (the AutoHotkey technique) | todo |
-| 52 | Invalid hotkey | Validate in Settings; fall back to the default at start | todo |
-| 53 | Hidden console | `console.start_hidden` works in the release build (relaunch windowless) | todo |
-| 54 | Broken settings file | Fail closed: last good copy, or safe defaults with risky features off, plus a loud notice | todo |
-| 55 | Tray save loses edits | Merge into the file on disk before saving | todo |
-| 56 | Code dictation (discussion) | Language-aware filler removal, final-period order, code preset docs | todo |
-| 57 | Hallucinated paragraphs | Output-length/repetition guard with a prompt-free retry | todo |
-| 58 | File transcription | Hub Transcribe page + JosephAyo's CLI/decoder | todo |
-| 59 | PyAV 19 | Own decoding (+ #62 cap) | todo |
+| 50 | Local model source dropped | Keep `whisper.models.<key>` overrides on save | in progress (agent B, worktree branch, not merged) |
+| 51 | Ctrl+Win opens Start | Send a mask key while a Win chord is held (the AutoHotkey technique) | in progress (agent D, worktree branch, not merged) |
+| 52 | Invalid hotkey | Validate in Settings; fall back to the default at start | in progress (agent B; hub Settings validation still mine, worktree branch, not merged) |
+| 53 | Hidden console | `console.start_hidden` works in the release build (relaunch windowless) | in progress (agent D, worktree branch, not merged) |
+| 54 | Broken settings file | Fail closed: last good copy, or safe defaults with risky features off, plus a loud notice | in progress (agent B, worktree branch, not merged) |
+| 55 | Tray save loses edits | Merge into the file on disk before saving | in progress (agent B, worktree branch, not merged) |
+| 56 | Code dictation (discussion) | Language-aware filler removal, final-period order, code preset docs | partly done: fillers only for English, final period stripped before spoken cues. Still todo: code-preset docs, reply |
+| 57 | Hallucinated paragraphs | Output-length/repetition guard with a prompt-free retry | done: `hallucination_guard.py` + engine retry without prompt/hotwords; `whisper.hallucination_guard` (needs its own tests) |
+| 58 | File transcription | Hub Transcribe page + JosephAyo's CLI/decoder | done (merged); todo: Transcribe page model cache key should include the backend |
+| 59 | PyAV 19 | Own decoding (+ #62 cap) | done (own decoding + #62 cap) |
 | 61 | Headset reconnect | Reopen the input stream at recording start when it died | todo |
-| 65 | Login autostart | PR #66 | todo |
+| 65 | Login autostart | PR #66 | done (PR #66) |
 
 ## Release checklist
 
@@ -53,3 +53,20 @@ decision for the maintainer, not taken autonomously).
 - [ ] Real launch check
 - [ ] Tag v0.25.0, verify PyPI and release assets
 - [ ] Reply to and close every issue; thank contributors on their PRs
+
+## Session notes (2026-12-08, stopped at the usage limit)
+
+- Four agents were fixing issue groups in separate git worktrees (under
+  `.claude/worktrees/` or reported by `git worktree list`), each committing to
+  its own local branch: A diagnostics (#43-#45, #47, #48, tests in
+  `tests/test_diagnostics.py`), B settings safety (#50, #52, #54, #55,
+  `tests/test_config_safety.py`), C delivery safety (#41, #42,
+  `tests/test_delivery_safety.py`), D Windows (#46, #51, #53,
+  `tests/test_windows_platform.py`). Next session: `git worktree list`,
+  review each branch's commits, merge into master, run
+  `python -m unittest discover -s tests -t .`.
+- Still mine to do: #49 (tray overlay tick + overlay position in Settings),
+  #61 (reopen a dead input stream at recording start), hub Settings hotkey
+  validation using agent B's validator, tests for `hallucination_guard.py`
+  and the language-aware filler rule, #40 reply (held: needs a keyboard-hook
+  backend), docs, CHANGELOG 0.25.0, version bump, CI, tag, issue replies.

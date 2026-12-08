@@ -805,6 +805,9 @@ class StateManager:
             if fmt_overrides:
                 self.logger.info(f"App rule {rule.get('match')} → formatting overrides {fmt_overrides}")
             postprocess_cfg = effective_postprocess_config(raw_postprocess_cfg, rule)
+            # The spoken language, for cleanup that only applies to some languages.
+            postprocess_cfg = {**postprocess_cfg,
+                               '_language': getattr(self.whisper_engine, 'last_language', None)}
             transcribed_text = postprocess(transcribed_text, postprocess_cfg)
 
             # Post-processing can legitimately empty the text — e.g. "scratch that"
