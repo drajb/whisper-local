@@ -157,7 +157,15 @@ def _section_config() -> int:
     try:
         from .config_manager import ConfigManager
         cfg = ConfigManager(quiet=True)
-        Check("Effective config loads").ok().print()
+        # An unreadable settings file is an error even though the app starts:
+        # it runs on a fallback, not on what the user set (issue #54).
+        if cfg.settings_file_error:
+            Check("Settings in use").fail(cfg.settings_file_error).print()
+            failures += 1
+        else:
+            Check("Effective config loads").ok().print()
+        for warning in cfg.config_warnings:
+            Check("Setting replaced by its default").warn(warning).print()
         _check_voice_commands(commands_yaml, cfg.get_voice_commands_config())
         whisper_cfg = cfg.get_whisper_config()
         Check("Selected model").info(f"{whisper_cfg.get('model', '?')} on {whisper_cfg.get('device', '?')}").print()

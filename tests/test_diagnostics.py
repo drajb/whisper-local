@@ -46,6 +46,10 @@ def _module(name, **attrs):
 # test never reads (or writes) the developer's real user_settings.yaml.
 def _fake_config_module(sections: dict):
     class ConfigManager:
+        # A readable settings file with nothing replaced (see #54, #52).
+        settings_file_error = None
+        config_warnings = []
+
         def __init__(self, quiet=False):
             pass
 

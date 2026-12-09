@@ -3,11 +3,14 @@
 # or push-to-talk), stop, auto-send, cancel, command mode, AI rephrase, pause-all,
 # paste-last and per-transform hotkeys. Handles PTT press/release (with optional
 # double-tap-to-lock) and re-registration when transforms or hotkey config
-# change. Backed by the platform.hotkeys layer.
+# change. Backed by the platform.hotkeys layer. A hotkey that can't be
+# registered never stops the app: it falls back to the shipped hotkeys once,
+# and keeps running even if those fail too (issue #52).
 
 import logging
 
 from .hotkey_gestures import TapLatch
+from .hotkey_validation import ACTING_HOTKEY_SETTINGS, HOTKEY_SETTINGS, validate_hotkey
 from .platform import hotkeys, mouse
 from .state_manager import StateManager
 
@@ -18,7 +21,7 @@ class HotkeyListener:
                  pause_hotkey: str = None, transforms_manager=None,
                  recording_mode: str = "push_to_talk", paste_last_hotkey: str = None,
                  double_tap_to_lock: bool = False, double_tap_window_ms: int = 400,
-                 mouse_button: str = ''):
+                 mouse_button: str = '', fallback_hotkeys: dict = None):
         self.state_manager = state_manager
         self.recording_hotkey = recording_hotkey
         self.stop_key = stop_key
@@ -48,6 +51,14 @@ class HotkeyListener:
         self.is_listening = False
         self.is_paused = False
         self.logger = logging.getLogger(__name__)
+        # The shipped hotkey settings, tried once if registering the configured
+        # ones fails; see _recover_with_default_hotkeys().
+        self.fallback_hotkeys = dict(fallback_hotkeys or {})
+        self._used_fallback = False
+        self._skip_transform_hotkeys = False
+        # What went wrong registering hotkeys, worded for the user, or None.
+        # main.py shows it in the console and as a tray notification.
+        self.registration_problem = None
 
         self._setup_hotkeys()
 
@@ -144,10 +155,17 @@ class HotkeyListener:
                 'name': 'pause'
             })
 
-        if self.transforms_manager:
+        if self.transforms_manager and not self._skip_transform_hotkeys:
             def make_transform_callback(transform_name):
                 return lambda: self.state_manager.apply_transform(transform_name)
             for transform in self.transforms_manager.transforms_with_hotkeys():
+                # transforms.yaml is hand-edited too: one bad key there must not
+                # take every other hotkey down with it.
+                problem = validate_hotkey(transform['hotkey'])
+                if problem:
+                    self.logger.warning(f"Skipping hotkey {transform['hotkey']!r} for transform "
+                                        f"{transform.get('name', '?')!r}: {problem}")
+                    continue
                 hotkey_configs.append({
                     'combination': transform['hotkey'],
                     'callback': make_transform_callback(transform.get('name', '?')),
@@ -285,19 +303,61 @@ class HotkeyListener:
         self.logger.debug("Key released - arming stop/auto-send keys")
         self.keys_armed = True
 
+    # Registers the bindings with the platform backend. Never raises: a failed
+    # registration falls back to the shipped hotkeys once, and if even that
+    # fails the app keeps running without hotkeys so the tray and Settings stay
+    # usable to fix the problem (issue #52).
     def start_listening(self):
         if self.is_listening:
             return
 
         try:
-            hotkeys.register(self.hotkey_bindings)
-            hotkeys.start()
-            self.is_listening = True
-
+            self._register_and_start()
         except Exception as e:
             self.logger.error(f"Failed to start hotkey listener: {e}")
-            raise
+            self._recover_with_default_hotkeys(e)
         self._start_mouse_trigger()
+
+    def _register_and_start(self):
+        hotkeys.register(self.hotkey_bindings)
+        hotkeys.start()
+        self.is_listening = True
+
+    # One retry with the shipped hotkeys and no transform hotkeys (either could
+    # be the bad one). Hotkeys that send Enter, run commands or type are
+    # switched off rather than moved to a chord the user never chose, and
+    # optional hotkeys the user switched off stay off: fail closed.
+    def _recover_with_default_hotkeys(self, error: Exception):
+        if self._used_fallback or not self.fallback_hotkeys:
+            self.registration_problem = (f"Hotkeys could not be registered ({error}). "
+                                         "Whisper Local is running without them; "
+                                         "fix the hotkeys in Settings and restart.")
+            self.logger.error(self.registration_problem)
+            return
+        self._used_fallback = True
+        self._skip_transform_hotkeys = True
+        for setting in HOTKEY_SETTINGS:
+            if setting in ACTING_HOTKEY_SETTINGS:
+                setattr(self, setting, None)
+            elif setting in self.fallback_hotkeys and (
+                    setting in ('recording_hotkey', 'stop_key') or getattr(self, setting, None)):
+                setattr(self, setting, self.fallback_hotkeys[setting])
+        self._setup_hotkeys()
+        try:
+            self._register_and_start()
+        except Exception as retry_error:
+            self.registration_problem = (
+                f"Hotkeys could not be registered ({error}), not even the defaults "
+                f"({retry_error}). Whisper Local is running without them; "
+                "fix the hotkeys in Settings and restart.")
+            self.logger.error(self.registration_problem)
+            return
+        self.registration_problem = (
+            f"Your hotkeys could not be registered ({error}), so the default hotkeys "
+            f"are in use: record with {self.recording_hotkey}, stop with {self.stop_key}. "
+            "Auto-send, voice command, paste-last and rephrase hotkeys are off. "
+            "Fix the hotkeys in Settings and restart.")
+        self.logger.warning(self.registration_problem)
 
     # ── Mouse button push-to-talk (issue #36, Wispr Flow's Mouse Flow) ──────
     # The mouse button drives exactly what the record hotkey drives, so push-

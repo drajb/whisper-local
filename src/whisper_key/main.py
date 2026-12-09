@@ -28,7 +28,7 @@ import threading
 
 from .platform import app, permissions, console
 from . import proxy_env
-from .config_manager import ConfigManager
+from .config_manager import ConfigManager, SettingsFileError
 from .terminal_title import TerminalTitle
 from .instance_manager import cleanup_pid_file, guard_against_multiple_instances
 from .utils import get_user_app_data_path, get_version
@@ -236,6 +236,11 @@ def run_gpu_onboarding(config_manager, whisper_config):
     gpu_status = config_manager.config.get('onboarding', {}).get('gpu', 'pending')
     if gpu_status != 'pending':
         return whisper_config
+    # Onboarding saves its answers, which can't happen while user_settings.yaml
+    # is unreadable; ask again once the file is fixed (issue #54).
+    if config_manager.settings_file_error:
+        logging.getLogger(__name__).info("Skipping GPU onboarding: the settings file can't be read")
+        return whisper_config
     # GPU onboarding is interactive (reads a keypress). Under a windowless launch
     # (pythonw / autostart, no console) there's no way to answer the prompt, so
     # defer it — leave status 'pending' and let the next normal (console) launch
@@ -267,7 +272,8 @@ def setup_signal_handlers(shutdown_event):
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
 
-def setup_hotkey_listener(hotkey_config, state_manager, voice_commands_enabled=True):
+def setup_hotkey_listener(hotkey_config, state_manager, voice_commands_enabled=True,
+                          fallback_hotkeys=None):
     from .hotkey_listener import HotkeyListener
     return HotkeyListener(
         state_manager=state_manager,
@@ -284,7 +290,37 @@ def setup_hotkey_listener(hotkey_config, state_manager, voice_commands_enabled=T
         double_tap_to_lock=bool(hotkey_config.get('double_tap_to_lock', False)),
         double_tap_window_ms=_int_setting(hotkey_config.get('double_tap_window_ms'), 400),
         mouse_button=hotkey_config.get('mouse_button') or '',
+        fallback_hotkeys=fallback_hotkeys,
     )
+
+
+# Tells the user, loudly, about settings the app could not use as written: an
+# unreadable user_settings.yaml (issue #54), hotkeys replaced by their defaults
+# or not registered at all (issue #52). Console for a visible terminal, a tray
+# notification for a windowless launch, where nobody reads the console.
+def announce_settings_problems(config_manager, hotkey_listener, notify):
+    logger = logging.getLogger(__name__)
+    if config_manager.settings_file_error:
+        logger.error(config_manager.settings_file_error)
+        bar = '!' * 72
+        print(f"\n{bar}\n⚠  SETTINGS FILE COULD NOT BE READ\n{bar}")
+        print(config_manager.settings_file_error)
+        print(f"{bar}\n", flush=True)
+        if config_manager.settings_fallback == 'last_good':
+            notify("Your settings file has an error, so your last working settings are in use. "
+                   "Fix user_settings.yaml, then restart.")
+        else:
+            notify("Your settings file has an error, so safe defaults are in use (voice commands, "
+                   "auto-send and auto-paste off). Fix user_settings.yaml, then restart.")
+
+    hotkey_messages = list(config_manager.config_warnings)
+    if hotkey_listener is not None and hotkey_listener.registration_problem:
+        hotkey_messages.append(hotkey_listener.registration_problem)
+    for message in hotkey_messages:
+        print(f"⚠  {message}")
+    if hotkey_messages:
+        notify("Some hotkeys could not be used as set, so defaults are in place. "
+               "Check the console or Settings.")
 
 # A numeric setting from hand-edited YAML, falling back to `default` rather
 # than crashing startup over a typo.
@@ -616,21 +652,30 @@ def main():
         state_manager.attach_components(audio_recorder, system_tray)
         
         try:
-            hotkey_listener = setup_hotkey_listener(hotkey_config, state_manager, voice_commands_config['enabled'])
+            hotkey_listener = setup_hotkey_listener(hotkey_config, state_manager, voice_commands_config['enabled'],
+                                                    config_manager.get_default_hotkey_config())
             state_manager.set_hotkey_listener(hotkey_listener)
         except Exception as hotkey_error:
-            logger.error(f"Hotkey registration failed: {hotkey_error}")
-            print(f"\n❌ Could not register hotkeys ({hotkey_error}).")
-            print("   Likely cause: another app is holding the same combination.")
-            print(f"   Check the recording_hotkey in user_settings.yaml: {hotkey_config.get('recording_hotkey')}")
-            raise
+            # The listener already survives a failed registration; this is for
+            # anything else. Keep running so the tray can open Settings (#52).
+            logger.error(f"Hotkey setup failed: {hotkey_error}", exc_info=True)
+            print(f"\n❌ Could not set up hotkeys ({hotkey_error}).")
+            print("   Whisper Local keeps running without them; fix the hotkeys in Settings and restart.")
+            print(f"   Settings file: {config_manager.user_settings_path}")
 
         system_tray.start()
         terminal_title.start()
+        announce_settings_problems(config_manager, hotkey_listener, system_tray.notify)
 
         if clipboard_config['auto_paste']:
             if not permissions.check_accessibility_permission():
-                if not permissions.handle_missing_permission(config_manager):
+                try:
+                    keep_going = permissions.handle_missing_permission(config_manager)
+                except SettingsFileError as e:
+                    # The choice can't be saved; honour it for this session only.
+                    print(f"   {e}")
+                    keep_going = True
+                if not keep_going:
                     app.run_event_loop(shutdown_event)
                     return
                 clipboard_manager.update_auto_paste(False)

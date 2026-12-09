@@ -11,6 +11,7 @@ from typing import List
 
 from ruamel.yaml import YAML
 
+from .settings_file import dump_yaml_atomically
 from .utils import get_user_app_data_path
 
 logger = logging.getLogger(__name__)
@@ -103,8 +104,7 @@ def remove_replacement(from_text: str) -> bool:
     return True
 
 
+# Atomic, so the running app's hot-reload never reads a half-written file.
 def _write(path: Path, yaml: YAML, data: dict):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, 'w', encoding='utf-8') as f:
-        yaml.dump(data, f)
+    dump_yaml_atomically(path, yaml, data)
     logger.info("Saved a post-transcription correction to user_settings.yaml")

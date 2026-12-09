@@ -17,6 +17,7 @@ from pathlib import Path
 
 from ruamel.yaml import YAML
 
+from .settings_file import dump_yaml_atomically
 from .utils import get_user_app_data_path
 
 logger = logging.getLogger(__name__)
@@ -309,9 +310,7 @@ def _register_model(key: str, path: str, label: str) -> bool:
             "enabled": True,
         }
         whisper["model"] = key
-        settings.parent.mkdir(parents=True, exist_ok=True)
-        with open(settings, "w", encoding="utf-8") as f:
-            yaml.dump(data, f)
+        dump_yaml_atomically(settings, yaml, data)
         logger.info(f"Registered offline model '{key}' -> {path}")
         return True
     except Exception as e:

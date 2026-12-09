@@ -271,6 +271,14 @@ class Page(BasePage):
             return
         if quiet_if_same and get_value(self.hub.cm.config, path, None) == value:
             return
+        # A hotkey the backend can't register is refused here, with the reason,
+        # instead of being saved and only caught (and replaced) at the next start (#52).
+        if control == 'mono' and path.startswith('hotkey.'):
+            from ...hotkey_validation import validate_hotkey_setting
+            problem = validate_hotkey_setting(path.split('.', 1)[1], value)
+            if problem:
+                self.hub.toast(f"Not saved: {problem}", 'danger')
+                return
         if not self.hub.save(path, value):
             return
         if path == 'ui.theme':

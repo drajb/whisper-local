@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ruamel.yaml import YAML
 
+from .settings_file import dump_yaml_atomically
 from .utils import get_user_app_data_path
 
 GREEN = "\033[32m"
@@ -158,5 +159,4 @@ def _merge_into_user_settings(overrides: dict):
             existing[section] = {}
         existing[section].update(values)
 
-    with open(user_path, 'w', encoding='utf-8') as f:
-        yaml.dump(existing, f)
+    dump_yaml_atomically(user_path, yaml, existing)
