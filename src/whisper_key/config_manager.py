@@ -276,7 +276,9 @@ class ConfigManager:
         else:
             print(f"   [{stop_key}] to stop and copy to clipboard")
 
-        if auto_paste_enabled and auto_send_key:
+        # With allow_auto_send off the key still stops and pastes, but never
+        # sends, so don't advertise ENTER.
+        if auto_paste_enabled and auto_send_key and self.config['clipboard'].get('allow_auto_send', True):
             print(f"   [{beautify_hotkey(auto_send_key)}] to auto-paste and send with ENTER")
 
     def print_startup_hotkey_instructions(self):
@@ -470,6 +472,15 @@ def _resolve_hotkey_conflicts(config, default_config, stop_key, auto_send_key, r
         _set_config_value_at_path(config, 'hotkey.command_hotkey', '')
 
 
+# A safety switch holding anything but true/false is set to `safe_value`
+# (whichever of the two types, sends and pastes less), with a warning.
+def _validate_safety_switch(config, path, safe_value: bool, logger):
+    value = _get_config_value_at_path(config, path)
+    if not isinstance(value, bool):
+        logger.warning(f"{path}: {value!r} is not true or false; using the safe setting {safe_value}")
+        _set_config_value_at_path(config, path, safe_value)
+
+
 def validate_config(config, default_config, logger):
     _validate_numeric_range(config, default_config, 'audio.max_duration', logger, min_val=0)
 
@@ -497,6 +508,14 @@ def validate_config(config, default_config, logger):
     pause_discards = _get_config_value_at_path(config, 'hotkey.pause_discards_recording')
     if not isinstance(pause_discards, bool):
         _set_to_default(config, default_config, 'hotkey.pause_discards_recording', pause_discards, logger)
+
+    # The delivery safety switches decide whether Enter is pressed and where
+    # text is pasted. They fail closed: a value that isn't a real boolean
+    # becomes the SAFE setting, not the shipped default. YAML 1.2 reads "no"
+    # and "off" as strings, so `allow_auto_send: no` means "off" to the user
+    # and must never turn sending back on.
+    _validate_safety_switch(config, 'clipboard.allow_auto_send', False, logger)
+    _validate_safety_switch(config, 'clipboard.paste_only_into_original_target', True, logger)
 
     recording_mode = _get_config_value_at_path(config, 'hotkey.recording_mode')
     if recording_mode not in ('toggle', 'push_to_talk'):

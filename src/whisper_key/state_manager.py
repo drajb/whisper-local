@@ -29,7 +29,7 @@ import sounddevice as sd
 
 from .audio_recorder import AudioRecorder
 from .whisper_engine import WhisperEngine
-from .clipboard_manager import ClipboardManager
+from .clipboard_manager import ClipboardManager, InputTargetChanged
 from .system_tray import SystemTray
 from .config_manager import ConfigManager
 from .audio_feedback import AudioFeedback
@@ -48,6 +48,34 @@ from .transcript_log import record_transcript
 from .platform import foreground, audio_endpoints
 from .level_overlay import LevelOverlay
 from .fallback_window import FallbackWindow
+
+
+# Remembers where a recording started (the window and focused control) and
+# answers, at each moment input is about to be sent, "is focus still there?"
+# (issue #42). Sticky: once focus has left, the answer stays no for the rest
+# of that recording, so live streaming can't resume typing mid-sentence after
+# the user comes back. An unknown identity (macOS, a failed probe) never
+# blocks: there's nothing to compare, so delivery behaves as it always did.
+class InputTargetGuard:
+    def __init__(self, original, read_current):
+        self.original = original
+        self._read_current = read_current
+        self.tripped = False
+
+    def __call__(self) -> bool:
+        if self.tripped:
+            return False
+        if self.original is None:
+            return True
+        try:
+            current = self._read_current()
+        except Exception:
+            return True
+        if current is None or current == self.original:
+            return True
+        self.tripped = True
+        return False
+
 
 class StateManager:
     def __init__(self,
@@ -318,6 +346,8 @@ class StateManager:
         import pyperclip
         from .platform import keyboard as kb
 
+        # Before the Ctrl+C below, while focus is surely still on the selection.
+        self._remember_input_target()
         try:
             self._rephrase_original_clipboard = pyperclip.paste()
         except Exception:
@@ -364,6 +394,7 @@ class StateManager:
         self.streaming_delivery = None
 
         self.logger.info("Starting command mode recording")
+        self._remember_input_target()
         with self._recorder_lock:
             success = self.audio_recorder.start_recording()
         if success:
@@ -376,6 +407,7 @@ class StateManager:
             self._schedule_silent_mic_check()
 
     def _begin_recording(self):
+        self._remember_input_target()
         self._apply_recording_context()
         self._maybe_pause_media()
         with self._recorder_lock:
@@ -393,6 +425,59 @@ class StateManager:
                 self.level_overlay.show_recording()
             self._schedule_silent_mic_check()
 
+    # ── Input target, remembered per recording (issue #42) ──────────────────
+    # Auto-paste goes wherever focus is when the text is ready, which after a
+    # long dictation or a slow transcription may be a different window or
+    # field than the one the user was talking into. Every recording start
+    # records its target here; deliveries then check against it.
+
+    # Called by every recording start path (dictation, command, rephrase).
+    def _remember_input_target(self):
+        self._recording_guard = self._new_input_target_guard()
+
+    # None when clipboard.paste_only_into_original_target is off: no checks.
+    def _new_input_target_guard(self) -> Optional[InputTargetGuard]:
+        clipboard_cfg = self.config_manager.config.get('clipboard') or {}
+        if not clipboard_cfg.get('paste_only_into_original_target', True):
+            return None
+        return InputTargetGuard(self._current_input_target(), self._current_input_target)
+
+    def _current_input_target(self):
+        try:
+            return foreground.get_input_target()
+        except Exception as e:
+            self.logger.debug(f"Input target probe failed: {e}")
+            return None
+
+    # The transcript was meant for a window that no longer has focus: show it
+    # instead of typing it into whatever does.
+    def _hold_for_changed_target(self, text: str):
+        self.logger.warning("Focus moved away from where the recording started; "
+                            "showing the dictation instead of pasting it")
+        self._capture_instead_of_typing(
+            text, "The window changed while you were dictating, so the text wasn't typed into it.",
+            notice="Not typed: the window changed while you were dictating. See the popup.")
+
+    # Opens the "dictation captured" window with the transcript, putting it on
+    # the clipboard too where the clipboard policy allows (issue #12).
+    def _capture_instead_of_typing(self, text: str, why: str,
+                                   notice: str = "Captured your dictation — see the popup."):
+        may_copy = self.clipboard_manager.silent_copy_allowed
+        if may_copy:
+            self.clipboard_manager.copy_text(text)
+        self.fallback_window.show(
+            text,
+            reason=f"{why} Already on your clipboard." if may_copy else
+                   f"{why} Clipboard copying is off; use Copy if you want it.",
+            allow_clipboard=may_copy,
+        )
+        self.last_transcription = text
+        self.recent_transcriptions.appendleft(text)
+        self.system_tray.refresh_menu()
+        self.system_tray.notify(notice)
+        if self.level_overlay:
+            self.level_overlay.flash_success()
+
     # Decide whether this (plain dictation) recording should stream finalized
     # phrases to the cursor live, and if so spin up the delivery worker. Only the
     # plain-dictation path calls this; command/rephrase never stream-deliver.
@@ -409,17 +494,38 @@ class StateManager:
         )
         if not active:
             return
+        self._streaming_held_segments = []
         self.streaming_delivery = StreamingDelivery(
-            deliver_fn=lambda seg: self.clipboard_manager.deliver_transcription(seg, use_auto_enter=False)
+            deliver_fn=self._make_streaming_deliver_fn(getattr(self, '_recording_guard', None))
         )
         self.streaming_delivery.start()
         self._streaming_delivery_active = True
         self.logger.info("Streaming commit-on-endpoint delivery active for this recording")
 
+    # Streaming types each phrase while the user is still talking, so the
+    # target check runs per phrase, right before it is typed. Once focus has
+    # left the original target, this phrase and every later one is held back
+    # (the guard is sticky) and shown in the capture window when the recording
+    # ends; what was typed before the switch stays where it landed.
+    def _make_streaming_deliver_fn(self, target_guard):
+        held = self._streaming_held_segments
+
+        def deliver_segment(segment: str):
+            if target_guard is not None and not target_guard():
+                held.append(segment)
+                return
+            try:
+                self.clipboard_manager.deliver_transcription(
+                    segment, use_auto_enter=False, target_guard=target_guard)
+            except InputTargetChanged:
+                held.append(segment)
+        return deliver_segment
+
     # Flush the trailing in-progress phrase, wait for the worker to finish typing
     # everything, then record + (optionally) press Enter. Returns the delivered
     # text, or '' if nothing was finalized (caller then falls back to Whisper).
-    def _finalize_streaming_delivery(self, use_auto_enter: bool, duration: float) -> str:
+    def _finalize_streaming_delivery(self, use_auto_enter: bool, duration: float,
+                                     target_guard=None) -> str:
         sd = self.streaming_delivery
         self._streaming_delivery_active = False
         self.streaming_delivery = None
@@ -446,8 +552,14 @@ class StateManager:
             self.logger.warning("Streaming delivery had a failed segment; some words may be missing")
             self.system_tray.notify("Some dictated words may not have typed — please review.")
 
-        if use_auto_enter:
-            self.clipboard_manager.send_enter_key()
+        # Phrases held back because focus moved: never Enter (the message is
+        # incomplete where it landed), and the rest goes to the capture window.
+        held = ''.join(getattr(self, '_streaming_held_segments', None) or []).strip()
+        self._streaming_held_segments = []
+        if held:
+            self._hold_for_changed_target(held)
+        elif use_auto_enter:
+            self.clipboard_manager.send_auto_enter(target_guard=target_guard)
 
         self.last_transcription = text
         self.recent_transcriptions.appendleft(text)
@@ -724,6 +836,9 @@ class StateManager:
                 rephrase_selection = self._rephrase_selection
                 self._rephrase_mode = False
                 self._rephrase_selection = ''
+                # Taken over by this run; the next recording records its own.
+                target_guard = getattr(self, '_recording_guard', None)
+                self._recording_guard = None
 
             self.audio_feedback.play_stop_sound()
 
@@ -746,7 +861,7 @@ class StateManager:
             # skip the (now redundant) Whisper pass. Falls through to Whisper if
             # nothing was actually finalized (e.g. a very short utterance).
             if self._streaming_delivery_active and self.streaming_delivery:
-                if self._finalize_streaming_delivery(use_auto_enter, duration):
+                if self._finalize_streaming_delivery(use_auto_enter, duration, target_guard):
                     return
 
             print(f"   ✓ Recorded {duration:.1f} seconds, transcribing...")
@@ -784,7 +899,7 @@ class StateManager:
                 return
 
             if command_mode:
-                matched = self._handle_command_transcription(transcribed_text, use_auto_enter)
+                matched = self._handle_command_transcription(transcribed_text, use_auto_enter, target_guard)
                 if self.level_overlay:
                     if matched:
                         self.level_overlay.flash_success()
@@ -793,7 +908,7 @@ class StateManager:
                 return
 
             if rephrase_mode and rephrase_selection:
-                self._handle_rephrase(rephrase_selection, transcribed_text)
+                self._handle_rephrase(rephrase_selection, transcribed_text, target_guard)
                 return
 
             # Match the foreground app once, before post-processing, so a rule can
@@ -843,23 +958,8 @@ class StateManager:
 
             if not self._foreground_is_textable():
                 self.logger.info("No textable foreground window; opening fallback window")
-                may_copy = self.clipboard_manager.silent_copy_allowed
-                if may_copy:
-                    self.clipboard_manager.copy_text(transcribed_text)
-                self.fallback_window.show(
-                    transcribed_text,
-                    reason=("No text field was focused — your dictation is safe here. "
-                            "Already on your clipboard.") if may_copy else
-                           ("No text field was focused — your dictation is safe here. "
-                            "Clipboard copying is off; use Copy if you want it."),
-                    allow_clipboard=may_copy,
-                )
-                self.last_transcription = transcribed_text
-                self.recent_transcriptions.appendleft(transcribed_text)
-                self.system_tray.refresh_menu()
-                self.system_tray.notify("Captured your dictation — see the popup.")
-                if self.level_overlay:
-                    self.level_overlay.flash_success()
+                self._capture_instead_of_typing(
+                    transcribed_text, "No text field was focused — your dictation is safe here.")
                 return
 
             effective_auto_enter = use_auto_enter
@@ -871,6 +971,15 @@ class StateManager:
                     effective_auto_enter = False
                 if 'auto_paste' in rule:
                     effective_auto_paste = bool(rule['auto_paste'])
+
+            # Checked here, after transcription, and again inside the clipboard
+            # manager right before the paste keystroke and before any Enter.
+            # Copy-only deliveries type nothing, so they need no check.
+            will_paste = (self.clipboard_manager.auto_paste if effective_auto_paste is None
+                          else effective_auto_paste)
+            if will_paste and target_guard is not None and not target_guard():
+                self._hold_for_changed_target(transcribed_text)
+                return
 
             previous_auto_paste = None
             if effective_auto_paste is not None:
@@ -885,8 +994,13 @@ class StateManager:
 
             try:
                 success = self.clipboard_manager.deliver_transcription(
-                    transcribed_text, effective_auto_enter
+                    transcribed_text, effective_auto_enter, target_guard=target_guard
                 )
+            except InputTargetChanged:
+                # Focus moved in the instant between the check above and the
+                # paste keystroke.
+                self._hold_for_changed_target(transcribed_text)
+                return
             finally:
                 if previous_auto_paste is not None:
                     self.clipboard_manager.update_auto_paste(previous_auto_paste)
@@ -959,7 +1073,8 @@ class StateManager:
         history = self.config_manager.config.get('history')
         return history.get('retention_days') if isinstance(history, dict) else None
 
-    def _handle_command_transcription(self, text: str, use_auto_enter: bool = False) -> bool:
+    def _handle_command_transcription(self, text: str, use_auto_enter: bool = False,
+                                      target_guard=None) -> bool:
         log_config = self.config_manager.get_logging_config()
         if log_config.get('log_transcriptions', False):
             self.logger.info(f"Command mode transcription: '{text}'")
@@ -972,7 +1087,7 @@ class StateManager:
 
         matched = self.voice_command_manager.match_command(text)
         if matched:
-            self.voice_command_manager.execute_command(matched, use_auto_enter)
+            self.voice_command_manager.execute_command(matched, use_auto_enter, target_guard=target_guard)
             return True
         print(f"   ✗ No matching command for: \"{text[:60]}\"")
         return False
@@ -1108,7 +1223,7 @@ class StateManager:
             print(f"❌ Failed to change model: {e}")
             self.set_model_loading(False)
 
-    def _handle_rephrase(self, selection: str, instruction: str):
+    def _handle_rephrase(self, selection: str, instruction: str, target_guard=None):
         import time
         import pyperclip
         from .text_postprocess import _ollama_polish
@@ -1131,6 +1246,12 @@ class StateManager:
             self.system_tray.notify("Rephrase failed — is Ollama running?")
             if self.level_overlay:
                 self.level_overlay.flash_failure()
+            return
+
+        # The paste replaces the selection, so it only makes sense in the
+        # window and field the selection was taken from.
+        if target_guard is not None and not target_guard():
+            self._hold_for_changed_target(polished)
             return
 
         try:

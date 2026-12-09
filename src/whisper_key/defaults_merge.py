@@ -121,7 +121,13 @@ def _merge_dicts(shipped: dict, user: dict) -> dict:
 # was edited becomes {id, <only the keys that differ>}, so keys the user never
 # touched keep following the shipped defaults. Anything with no shipped
 # counterpart is the user's own and is kept as-is.
-def _to_overrides(shipped: list, user: list, id_key: str, identity, rematch=None) -> list:
+#
+# `retired` maps a shipped id to {key: value} pairs an earlier version shipped
+# and this one no longer does. An old copy holding one of those got it from the
+# defaults, not from the user, so it is not kept as an edit: a default that was
+# withdrawn for safety (chat apps pressing Enter) must not live on in copies.
+def _to_overrides(shipped: list, user: list, id_key: str, identity, rematch=None,
+                  retired: dict = None) -> list:
     shipped_by_identity = {}
     for entry in shipped:
         if isinstance(entry, dict):
@@ -143,8 +149,10 @@ def _to_overrides(shipped: list, user: list, id_key: str, identity, rematch=None
             continue
         # A key the user left out is NOT an override: their file predates the
         # key, so it should keep inheriting whatever the shipped entry says.
+        withdrawn = (retired or {}).get(source.get(id_key)) or {}
         diff = {k: v for k, v in entry.items()
-                if k != id_key and (k not in source or source[k] != v)}
+                if k != id_key and (k not in source or source[k] != v)
+                and not (k in withdrawn and withdrawn[k] == v)}
         if diff:
             overrides.append({id_key: source.get(id_key), **diff})
     return overrides
@@ -198,10 +206,11 @@ def _write(path: Path, header: str, payload: dict):
 # ids existed, and is only used when migrating an old full-copy file.
 #
 # Returns (merged, user_data) so the caller can still read its own top-level
-# keys, e.g. profiles' `active`.
+# keys, e.g. profiles' `active`. `retired` is passed to the migration, see
+# _to_overrides.
 def load_layered(defaults_filename: str, user_path: Path, section: str,
                  header: str, id_key: str = 'id', identity=None, rematch=None,
-                 mapping: bool = False):
+                 mapping: bool = False, retired: dict = None):
     shipped = _read_shipped(defaults_filename, section)
     if shipped is None:
         # No package defaults (a broken install): fall back to the user file
@@ -241,7 +250,7 @@ def load_layered(defaults_filename: str, user_path: Path, section: str,
         else:
             user_section = _to_overrides(
                 shipped, user_section, id_key,
-                identity or (lambda e: str(e.get(id_key, ''))), rematch)
+                identity or (lambda e: str(e.get(id_key, ''))), rematch, retired)
         backup = _backup(user_path)
         payload = {FORMAT_KEY: CURRENT_FORMAT}
         payload.update({k: v for k, v in data.items()

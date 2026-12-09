@@ -1,7 +1,9 @@
 # clipboard_manager.py
 # Delivers transcribed text to the active app: either pastes (clipboard + Ctrl/Cmd+V,
 # restoring the user's prior clipboard) or types it directly via SendInput, with an
-# optional auto-Enter for chat apps. Cross-platform through the platform.keyboard layer.
+# optional auto-Enter for chat apps. Every automatic Enter and every paste passes the
+# safety gates here (allow_auto_send, the input-target guard). Cross-platform via
+# the platform.keyboard layer.
 
 import logging
 import time
@@ -16,13 +18,21 @@ _CLIPBOARD_TEST_MAX_ATTEMPTS = 5
 _CLIPBOARD_TEST_RETRY_DELAY = 1.0
 
 
+# Raised instead of pasting when focus left the window the recording started
+# in (issue #42). Callers catch it and offer the text another way; it is never
+# swallowed as an ordinary delivery failure, which would lose the transcript.
+class InputTargetChanged(Exception):
+    pass
+
+
 class ClipboardManager:
     def __init__(self, auto_paste, delivery_method, paste_hotkey,
                  paste_pre_paste_delay, paste_preserve_clipboard,
                  paste_clipboard_restore_delay,
                  type_also_copy_to_clipboard, type_auto_enter_delay,
                  type_auto_enter_delay_per_100_chars,
-                 macos_key_simulation_delay):
+                 macos_key_simulation_delay,
+                 allow_auto_send: bool = False):
         self.logger = logging.getLogger(__name__)
         self.auto_paste = auto_paste
         self.delivery_method = keyboard.validate_delivery_method(delivery_method)
@@ -34,6 +44,11 @@ class ClipboardManager:
         self.type_also_copy_to_clipboard = type_also_copy_to_clipboard
         self.type_auto_enter_delay = type_auto_enter_delay
         self.type_auto_enter_delay_per_100_chars = type_auto_enter_delay_per_100_chars
+        # clipboard.allow_auto_send: the global veto on Enter after delivery.
+        # Anything else that wants an Enter (the auto-send key, an app rule,
+        # streaming) only asks; send_auto_enter() decides. Defaults to off so
+        # a caller that forgets to pass the setting can never send.
+        self.allow_auto_send = bool(allow_auto_send)
         keyboard.set_delay(macos_key_simulation_delay)
         self._clipboard_test_pending = self.delivery_method == "paste"
         self._print_status()
@@ -128,7 +143,15 @@ class ClipboardManager:
             self.logger.error(f"Failed to clear clipboard: {e}")
             return False
 
-    def _type_delivery(self, text: str) -> bool:
+    # Called at the last moment before input is sent. `target_guard` returns
+    # False once focus has left the recording's original target.
+    @staticmethod
+    def _ensure_on_target(target_guard):
+        if target_guard is not None and not target_guard():
+            raise InputTargetChanged()
+
+    def _type_delivery(self, text: str, target_guard=None) -> bool:
+        self._ensure_on_target(target_guard)
         try:
             keyboard.type_text(text)
             if self.type_also_copy_to_clipboard:
@@ -139,7 +162,7 @@ class ClipboardManager:
             self.logger.error(f"Failed to inject text: {e}")
             return False
 
-    def _clipboard_paste(self, text: str) -> bool:
+    def _clipboard_paste(self, text: str, target_guard=None) -> bool:
         if self._clipboard_test_pending:
             self._clipboard_test_pending = False
             if not self._test_clipboard_access():
@@ -153,6 +176,10 @@ class ClipboardManager:
                 return False
 
             time.sleep(self.paste_pre_paste_delay)
+            # Checked again after the pre-paste delay: focus can move between
+            # the copy and the keystroke. The transcript stays on the clipboard,
+            # which is where the caller's recovery path puts it anyway.
+            self._ensure_on_target(target_guard)
             keyboard.send_hotkey(*self.paste_keys)
 
             print("   ✓ Auto-pasted via key simulation")
@@ -166,15 +193,17 @@ class ClipboardManager:
 
             return True
 
+        except InputTargetChanged:
+            raise
         except Exception as e:
             self.logger.error(f"Failed to simulate paste keypress: {e}")
             return False
 
-    def execute_delivery(self, text: str) -> bool:
+    def execute_delivery(self, text: str, target_guard=None) -> bool:
         if self.delivery_method == "type":
-            return self._type_delivery(text)
+            return self._type_delivery(text, target_guard)
         else:
-            return self._clipboard_paste(text)
+            return self._clipboard_paste(text, target_guard)
 
     def send_enter_key(self) -> bool:
         try:
@@ -188,25 +217,44 @@ class ClipboardManager:
             self.logger.error(f"Failed to send ENTER key: {e}")
             return False
 
+    # The single gate for an automatic Enter after delivered text (issue #41).
+    # A veto or a changed input target withholds the Enter but still reports
+    # success: the text itself was delivered, only the submit was skipped.
+    def send_auto_enter(self, text_length: int = 0, target_guard=None) -> bool:
+        if not self.allow_auto_send:
+            self.logger.info("Auto-send skipped: clipboard.allow_auto_send is false")
+            return True
+        if self.delivery_method == "type":
+            # Apps need time to take in typed characters before Enter submits.
+            delay = self.type_auto_enter_delay + text_length / 100 * self.type_auto_enter_delay_per_100_chars
+            if delay > 0:
+                time.sleep(delay)
+        if target_guard is not None and not target_guard():
+            self.logger.warning("Auto-send skipped: the window changed after the text was delivered")
+            return True
+        return self.send_enter_key()
+
+    # `target_guard`, when given, is checked right before the paste and right
+    # before any Enter; a failed check before the paste raises
+    # InputTargetChanged so the caller can show the text instead of losing it.
     def deliver_transcription(self,
                               transcribed_text: str,
-                              use_auto_enter: bool = False) -> bool:
+                              use_auto_enter: bool = False,
+                              target_guard=None) -> bool:
 
         try:
             if self.auto_paste:
-                success = self.execute_delivery(transcribed_text)
+                success = self.execute_delivery(transcribed_text, target_guard)
                 if success and use_auto_enter:
-                    if self.delivery_method == "type":
-                        delay = self.type_auto_enter_delay + len(transcribed_text) / 100 * self.type_auto_enter_delay_per_100_chars
-                        if delay > 0:
-                            time.sleep(delay)
-                    success = self.send_enter_key()
+                    success = self.send_auto_enter(len(transcribed_text), target_guard)
             else:
                 print("📋 Copying to clipboard...")
                 success = self.copy_with_notification(transcribed_text)
 
             return success
 
+        except InputTargetChanged:
+            raise
         except Exception as e:
             self.logger.error(f"Delivery workflow failed: {e}")
             return False

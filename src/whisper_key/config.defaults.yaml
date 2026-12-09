@@ -320,6 +320,25 @@ clipboard: # Clipboard Behavior
     # copies, check app_rules.yaml before this setting.
     auto_paste: true
 
+    # Allow pressing ENTER after delivering text (auto-send)
+    # true  = the auto-send key, and app rules with auto_send: true, press ENTER
+    #         after the text to send it (e.g. a chat message)
+    # false = never press ENTER after delivery, whatever asks for it: the
+    #         auto-send key, any app rule, streaming, voice commands that type
+    #         text. One switch to make sure dictation never submits anything.
+    # Write exactly true or false: anything else (even "no") counts as false.
+    allow_auto_send: true
+
+    # Only paste into the window and text field that had focus when recording
+    # started (Windows; on macOS this can't be checked yet and pastes as before)
+    # true  = if focus moved while you were dictating or while it was being
+    #         transcribed, the text is not typed anywhere: it opens in the
+    #         "dictation captured" window instead (and goes on the clipboard,
+    #         unless clipboard copying is off)
+    # false = paste wherever focus is when the transcription is ready
+    # Write exactly true or false: anything else counts as true.
+    paste_only_into_original_target: true
+
     # Delivery method for auto-paste
     # "paste" = clipboard copy + simulated Ctrl+V paste
     # "type" = direct text injection (Windows only)
