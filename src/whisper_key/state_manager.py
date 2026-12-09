@@ -407,6 +407,7 @@ class StateManager:
             self._schedule_silent_mic_check()
 
     def _begin_recording(self):
+        self._recover_stalled_microphone()
         self._remember_input_target()
         self._apply_recording_context()
         self._maybe_pause_media()
@@ -1710,13 +1711,60 @@ class StateManager:
             # nothing to rebind to, so wait rather than log a failure every tick.
             return known_input_id
         default_changed = current_input_id != known_input_id
-        if not default_changed and self.audio_recorder.is_capturing():
+        if (not default_changed and self.audio_recorder.is_capturing()
+                and not self.audio_recorder.stream_is_stalled()):
             return known_input_id
         # Never swap the mic mid-recording or mid-transcription; retry next tick.
         if self.get_current_state() != 'idle':
             return known_input_id
         self._rebind_to_default_input()
         return current_input_id or known_input_id
+
+    # Right before a recording: if the microphone stream has gone quiet at the
+    # callback level (a Bluetooth headset switched off and on again, issue
+    # #61), reopen it now, so this recording captures audio instead of
+    # silence. Covers a mic picked in the tray too, which the default-input
+    # watcher leaves alone.
+    def _recover_stalled_microphone(self):
+        try:
+            stalled = self.audio_recorder.stream_is_stalled()
+        except Exception:
+            return
+        if not stalled or self.is_paused:
+            return
+        self.logger.warning("Microphone stream stopped delivering audio; reopening it")
+        print("🔄 Reconnecting to the microphone...")
+        if self.config_manager.get_setting('audio', 'input_device') == 'default':
+            self._rebind_to_default_input()
+            return
+        self._reopen_chosen_input()
+
+    # Re-initialises PortAudio (it only lists devices at start-up, so a
+    # reconnected headset is invisible until then) and reopens the mic the user
+    # picked, found again by name because its device number can change.
+    def _reopen_chosen_input(self):
+        with self._recorder_lock:
+            try:
+                wanted_name = self._get_device_name(self.audio_recorder.get_device_id())
+            except Exception:
+                wanted_name = None
+            self.audio_recorder.shutdown()
+            sd._terminate()
+            sd._initialize()
+            device_id = None
+            try:
+                for index, device in enumerate(sd.query_devices()):
+                    if device.get('max_input_channels', 0) > 0 and device.get('name') == wanted_name:
+                        device_id = index
+                        break
+            except Exception as e:
+                self.logger.warning(f"Could not list microphones: {e}")
+            if device_id is None:
+                device_id = self._get_default_device_for_host(self._current_audio_host)
+            if device_id is None:
+                self.logger.warning("No microphone is available to reconnect to")
+                return
+            self._execute_audio_device_change(device_id, self._get_device_name(device_id))
 
     def _rebind_to_default_input(self):
         # PortAudio enumerates devices only at init: close our stream, re-init

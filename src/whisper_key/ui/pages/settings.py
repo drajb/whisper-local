@@ -36,6 +36,11 @@ SECTIONS = (
          [('bottom-center', 'Bottom centre'), ('bottom-left', 'Bottom left'), ('bottom-right', 'Bottom right'),
           ('top-center', 'Top centre'), ('top-left', 'Top left'), ('top-right', 'Top right')]),
         ('clipboard.auto_paste', 'Paste at the cursor', 'Off copies to the clipboard only. Per-app rules can override this.', 'toggle', None),
+        ('clipboard.paste_only_into_original_target', 'Only paste where I started',
+         'If you switch windows while dictating, the text opens in a window for you to copy instead of '
+         'being typed somewhere else. Windows only.', 'toggle', None),
+        ('clipboard.allow_auto_send', 'Allow pressing Enter after dictating',
+         'Off: nothing ever presses Enter for you, whatever a hotkey or app rule asks for.', 'toggle', None),
         ('audio.continuous_mode', 'Continuous dictation', 'Starts listening again after each dictation, for long notes.', 'toggle', None),
         ('history.retention_days', 'Keep history for (days)', 'Blank keeps the newest 2,000 dictations; 0 keeps none.', 'numberblank', None),
         ('stats.typing_wpm', 'Your typing speed (wpm)', 'Used to estimate the time dictation saves you.', 'number', None),

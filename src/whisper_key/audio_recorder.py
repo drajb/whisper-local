@@ -283,6 +283,10 @@ class AudioRecorder:
         return False
 
     def _audio_callback(self, audio_data, frames, _time, status):
+        # When audio last arrived: a stream whose callbacks stop without an
+        # error (a Bluetooth headset switched off, issue #61) is caught by
+        # stream_is_stalled() instead of recording silence forever.
+        self._last_audio_time = time.monotonic()
         if not self._stream_live.is_set():
             self._mark_stream_live()
         chunk = audio_data.copy()
@@ -574,6 +578,15 @@ class AudioRecorder:
 
     # False once the capture thread gave up (e.g. stream still dead after the
     # disconnect retries), so the owner can rebind to a working device.
+    # True when the stream has delivered audio before but nothing has arrived
+    # for `seconds`. A live input stream calls back many times a second, so
+    # silence from the callback (not silent audio) means the device is gone.
+    def stream_is_stalled(self, seconds: float = 2.0) -> bool:
+        last = getattr(self, '_last_audio_time', None)
+        if not self._capture_running or last is None:
+            return False
+        return time.monotonic() - last > seconds
+
     def is_capturing(self) -> bool:
         return self._capture_thread is not None and self._capture_thread.is_alive()
 

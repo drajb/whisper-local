@@ -4708,6 +4708,7 @@ class DefaultInputFollowTests(unittest.TestCase):
         sm.config_manager.get_setting = lambda section, key: input_device
         sm.audio_recorder = mock.Mock()
         sm.audio_recorder.is_capturing = lambda: capturing
+        sm.audio_recorder.stream_is_stalled = lambda: False   # healthy unless a test says otherwise
         sm.is_paused = False
         sm.get_current_state = lambda: state
         sm._rebind_to_default_input = mock.Mock()
@@ -4725,6 +4726,14 @@ class DefaultInputFollowTests(unittest.TestCase):
         self.endpoints.get_default_input_id = lambda: 'webcam'
         self.assertEqual(sm._follow_default_input('webcam'), 'webcam')
         sm._rebind_to_default_input.assert_not_called()
+
+    # A stream that stopped calling back (headset off and on, #61) is dead too.
+    def test_rebinds_when_the_capture_stream_stalled(self):
+        sm = self._state_manager()
+        sm.audio_recorder.stream_is_stalled = lambda: True
+        self.endpoints.get_default_input_id = lambda: 'webcam'
+        sm._follow_default_input('webcam')
+        sm._rebind_to_default_input.assert_called_once()
 
     def test_rebinds_when_the_capture_stream_died(self):
         sm = self._state_manager(capturing=False)

@@ -133,7 +133,10 @@ class Page(BasePage):
         from ...file_transcription import transcribe_file, load_model, Cancelled
         try:
             whisper = config.get('whisper') or {}
-            key = (whisper.get('model'), whisper.get('device'), whisper.get('compute_type'))
+            # The backend is part of the key: a whisper.cpp model and a faster-whisper
+            # model are different objects, called differently.
+            key = (whisper.get('backend'), whisper.get('model'), whisper.get('device'),
+                   whisper.get('compute_type'))
             if key not in _model_cache:
                 _model_cache.clear()
                 _model_cache[key] = load_model(config)
