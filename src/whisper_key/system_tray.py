@@ -183,17 +183,24 @@ class SystemTray:
         ('top-left', 'Top Left'),
     ]
 
+    # The tick is read live each time the menu is drawn, and the menu is rebuilt
+    # after a change. It used to compare against the position captured when the
+    # menu was built, so the old entry stayed ticked after a change (#49).
     def _build_overlay_menu(self):
-        try:
-            current = self.state_manager.get_overlay_position()
-        except Exception:
-            current = 'bottom-center'
+        def current_position():
+            try:
+                return self.state_manager.get_overlay_position()
+            except Exception:
+                return 'bottom-center'
 
         def make_setter(pos):
-            return lambda icon, item: self.state_manager.set_overlay_position(pos)
+            def choose(icon, item):
+                self.state_manager.set_overlay_position(pos)
+                self.refresh_menu()
+            return choose
 
         def make_is_current(pos):
-            return lambda item: current == pos
+            return lambda item: current_position() == pos
 
         return [
             pystray.MenuItem(label, make_setter(pos), radio=True, checked=make_is_current(pos))

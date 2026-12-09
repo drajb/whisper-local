@@ -6,6 +6,7 @@ This project is maintained by **Rohit Burani** ([@drajb](https://github.com/draj
 
 ## Ground rules
 
+- **Read the [product vision](docs/vision.md) first.** It is how every change is judged: the most helpful dictation tool, and never at the users' expense.
 - **Be kind.** This project follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 - **Privacy is non-negotiable.** No feature should send audio, transcripts, or user data anywhere without an explicit opt-in. If your change adds network calls, they must be opt-in and clearly disclosed in the README and `CHANGELOG.md`.
 - **One thing per PR.** Small, focused PRs land faster than a sprawling one.
@@ -62,6 +63,23 @@ Anyone can open a pull request from their fork. Keep each pull request to one ch
 6. Open a PR using the [template](.github/PULL_REQUEST_TEMPLATE.md)
 7. Add yourself to [`AUTHORS.md`](AUTHORS.md) in the same PR
 
+## How pull requests are reviewed
+
+A dictation app sees everything people type, so every contribution is read
+in full before it is merged: code, tests, docs, dependencies, CI workflows
+and build scripts. Expect questions if your change:
+
+- makes network calls, launches processes or PowerShell, or writes to the
+  registry or autostart;
+- uses dynamic code (`eval`, `exec`, `pickle`), encoded blobs or binaries;
+- adds or changes a dependency (it must come from PyPI, with a reason and,
+  where needed, a pin);
+- touches `.github/workflows/` or `pyapp-build/`;
+- types, pastes, presses Enter or runs anything without the user's own action.
+
+None of these is forbidden outright, but each must be needed, explained and
+safe by default. Changes that put users at risk are declined, however useful.
+
 ## Style notes
 
 - **Names first, comments second.** A well-named function still gets a one-line comment above it explaining intent — but the name should carry the bulk of meaning. Bad: `def f(x)  # convert input`. Good: `def normalise_hotkey(spec)  # Trim, lowercase, split on +`.
@@ -69,7 +87,7 @@ Anyone can open a pull request from their fork. Keep each pull request to one ch
 - **Section markers in long files.** When a file has multiple concerns (e.g. `state_manager.py`), use comment dividers between them so readers can scan.
 - **Explain WHY, not WHAT.** `# increment counter` is noise. `# we count attempts not failures so retries-after-disconnect still expose a stuck loop` is signal.
 - **Break old formats freely.** We don't maintain backward compatibility for configs across major versions — feel free to clean up.
-- **Tests live in `tests/test_smoke.py`.** Add new test classes alongside the existing ones.
+- **Tests live in `tests/`.** Add a test class to `tests/test_smoke.py` or a new `tests/test_<area>.py`; CI runs them all with `python -m unittest discover -s tests -t .` in a lean environment (only ruamel.yaml, numpy and pyperclip), so fake or skip heavy and platform-specific imports the way existing tests do.
 
 Thank you again — see you in the PR queue!
 
