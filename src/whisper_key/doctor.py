@@ -154,20 +154,11 @@ def _section_config() -> int:
     commands_yaml = config_dir / "commands.yaml"
     failures += _check_yaml_parses("commands.yaml", commands_yaml, required=False, count_key="commands")
 
-    # What the app will actually match on, shipped commands included.
-    try:
-        from .defaults_merge import load_layered
-        from .voice_commands import DEFAULTS_FILE, USER_FILE_HEADER
-        merged, _ = load_layered(DEFAULTS_FILE, commands_yaml, "commands",
-                                 USER_FILE_HEADER, id_key="trigger")
-        Check("Voice commands in effect").info(f"{len(merged)} total").print()
-    except Exception as e:
-        Check("Voice commands in effect").warn(str(e)).print()
-
     try:
         from .config_manager import ConfigManager
         cfg = ConfigManager(quiet=True)
         Check("Effective config loads").ok().print()
+        _check_voice_commands(commands_yaml, cfg.get_voice_commands_config())
         whisper_cfg = cfg.get_whisper_config()
         Check("Selected model").info(f"{whisper_cfg.get('model', '?')} on {whisper_cfg.get('device', '?')}").print()
         from .dictation_languages import normalize_languages
@@ -192,6 +183,27 @@ def _section_config() -> int:
 
     print()
     return failures
+
+
+# What the app will actually match on, shipped commands included. The catalog
+# is loaded either way, but with voice_commands.enabled false none of it runs,
+# and calling those commands "in effect" sent people hunting for a bug (#47).
+def _check_voice_commands(commands_yaml: Path, voice_cfg: dict):
+    try:
+        from .defaults_merge import load_layered
+        from .voice_commands import DEFAULTS_FILE, USER_FILE_HEADER
+        merged, _ = load_layered(DEFAULTS_FILE, commands_yaml, "commands",
+                                 USER_FILE_HEADER, id_key="trigger")
+    except Exception as e:
+        Check("Voice commands").warn(str(e)).print()
+        return
+    # Same default and truthiness as ConfigManager, which decides whether the
+    # command hotkey is registered at all.
+    if not voice_cfg.get('enabled', True):
+        Check("Voice commands: DISABLED").info(
+            f"voice_commands.enabled is false; {len(merged)} available, none will run").print()
+    else:
+        Check("Voice commands in effect").info(f"{len(merged)} active").print()
 
 
 def _check_yaml_parses(label: str, path: Path, required: bool, count_key: str = None) -> int:
@@ -311,9 +323,17 @@ def _section_model() -> int:
             from .whisper_engine_openvino import hf_cache_folder
             openvino_folder = hf_cache_folder(model_key, whisper_cfg.get('compute_type', 'int8'))
 
+        # A local folder whose files are there but empty or partial (an
+        # interrupted copy) used to pass as cached (#48); name what's missing.
+        local_problems = registry.local_model_problems(model_key)
+
         if needs_openvino_download and openvino_folder is None:
             Check(f"Model '{model_key}'").fail(
                 "has no OpenVINO build — choose a standard model such as base, medium or large-v3-turbo").print()
+            failures += 1
+        elif local_problems:
+            Check(f"Model '{model_key}' incomplete").fail(
+                f"{'; '.join(local_problems)} in {model.source} — copy or import the model again").print()
             failures += 1
         elif registry.is_model_cached(model_key, cache_folder=openvino_folder):
             Check(f"Model '{model_key}' cached").ok().print()

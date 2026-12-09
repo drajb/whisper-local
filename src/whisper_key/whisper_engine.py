@@ -104,12 +104,24 @@ class WhisperEngine:
             return self.registry.is_model_cached(model_key)
         return False
 
+    # A local folder is loaded where it is and never downloaded, so an
+    # incomplete one must fail to load, not announce a download first.
+    def _is_local_model(self) -> bool:
+        model = self.registry.get_model(self.model_key) if self.registry else None
+        return bool(model and getattr(model, 'is_local_path', False))
+
+    # The device CTranslate2 actually picked, which differs from `device` when
+    # the config says 'auto'. --selftest reports this one (issue #43).
+    @property
+    def active_device(self) -> str:
+        return getattr(getattr(self.model, 'model', None), 'device', None) or self.device
+
     def _load_model(self):
         try:
             print(f"🧠 Loading Whisper AI model [{self.model_key}]...")
 
             was_cached = self._is_model_cached()
-            if not was_cached:
+            if not was_cached and not self._is_local_model():
                 size = _model_size_hint(self.model_key)
                 size_note = f" ({size})" if size else ""
                 print(f"⬇  Downloading the '{self.model_key}' model{size_note} — "
