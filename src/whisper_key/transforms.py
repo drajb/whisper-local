@@ -54,7 +54,7 @@ class TransformsManager:
     def __init__(self, ollama_config_provider=None, system_tray=None):
         self.logger = logging.getLogger(__name__)
         self.transforms: list = []
-        self._mtime = 0.0
+        self._mtime = None
         self._path: Optional[Path] = None
         self.ollama_config_provider = ollama_config_provider
         self.system_tray = system_tray
@@ -71,19 +71,27 @@ class TransformsManager:
             self.transforms, _ = load_layered(
                 DEFAULTS_FILE, self._path, "transforms", USER_FILE_HEADER,
                 id_key="name")
-            self._mtime = self._path.stat().st_mtime if self._path.exists() else 0.0
+            # The file's (modification time, size): any change, even a rewrite
+            # within the same clock tick or a restore of an older copy, reloads it.
+            self._mtime = self._file_signature()
             self.logger.info(f"Loaded {len(self.transforms)} transforms")
         except Exception as e:
             self.logger.error(f"Failed to load transforms: {e}")
+
+    def _file_signature(self):
+        if not self._path or not self._path.exists():
+            return None
+        stat = self._path.stat()
+        return (stat.st_mtime_ns, stat.st_size)
 
     def reload_if_changed(self):
         if not self._path:
             return
         try:
-            mtime = self._path.stat().st_mtime
+            mtime = self._file_signature()
         except OSError:
             return
-        if mtime > self._mtime:
+        if mtime != self._mtime:
             self.logger.info("Transforms file changed; reloading")
             self._reload_from_disk()
 

@@ -113,7 +113,7 @@ class AppRules:
     def __init__(self):
         self.logger = logging.getLogger(__name__)
         self.rules: list = []
-        self._mtime = 0.0
+        self._mtime = None
         self._path: Optional[Path] = None
         self._load()
 
@@ -129,18 +129,26 @@ class AppRules:
                 DEFAULTS_FILE, self._path, "rules", USER_FILE_HEADER,
                 id_key="id", identity=_match_identity, rematch=_closest_shipped,
                 retired=RETIRED_DEFAULTS)
-            self._mtime = self._path.stat().st_mtime if self._path.exists() else 0.0
+            # The file's (modification time, size): any change, even a rewrite
+            # within the same clock tick or a restore of an older copy, reloads it.
+            self._mtime = self._file_signature()
         except Exception as e:
             self.logger.error(f"Failed to load {self._path}: {e}")
+
+    def _file_signature(self):
+        if not self._path or not self._path.exists():
+            return None
+        stat = self._path.stat()
+        return (stat.st_mtime_ns, stat.st_size)
 
     def _reload_if_changed(self):
         if not self._path:
             return
         try:
-            mtime = self._path.stat().st_mtime
+            mtime = self._file_signature()
         except OSError:
             return
-        if mtime > self._mtime:
+        if mtime != self._mtime:
             self.logger.info(f"Reloading {self._path}")
             self._reload_from_disk()
 

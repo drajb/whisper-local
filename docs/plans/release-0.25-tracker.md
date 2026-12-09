@@ -22,19 +22,19 @@ decision for the maintainer, not taken autonomously).
 | # | Area | Plan | Status |
 |---|---|---|---|
 | 40 | Right Alt push-to-talk | Needs a low-level keyboard hook backend; too large for this release. Reply with the plan | held (scope) |
-| 41 | Auto-send veto | Global `clipboard.allow_auto_send`; shipped chat rule no longer presses Enter | in progress (agent C, worktree branch, not merged) |
-| 42 | Paste target | Remember the foreground window at recording start; if focus moved, deliver to the capture window instead | in progress (agent C, worktree branch, not merged) |
-| 43 | Self-test | Fail when the engine reports an error | in progress (agent A, worktree branch, not merged) |
-| 44 | Self-test clipboard | Skip the write test when the clipboard holds non-text formats; restore only our marker | in progress (agent A, worktree branch, not merged) |
-| 45 | `--serve` languages | Pass `whisper.languages` through | in progress (agent A, worktree branch, not merged) |
-| 46 | NO_PROXY wildcards | Normalise `*.host` entries before downloads | in progress (agent D, worktree branch, not merged) |
-| 47 | Doctor voice commands | Say "disabled" when they are | in progress (agent A, worktree branch, not merged) |
-| 48 | Doctor model check | Reject empty/incomplete model folders | in progress (agent A, worktree branch, not merged) |
-| 49 | Overlay menu tick | Refresh the tray menu after a change; overlay position in Settings | todo |
+| 41 | Auto-send veto | Global `clipboard.allow_auto_send`; shipped chat rule no longer presses Enter | done (delivery branch merged; tests/test_delivery_safety.py); Settings toggles todo |
+| 42 | Paste target | Remember the foreground window at recording start; if focus moved, deliver to the capture window instead | done (delivery branch merged; tests/test_delivery_safety.py); Settings toggles todo |
+| 43 | Self-test | Fail when the engine reports an error | done (diagnostics branch merged; tests/test_diagnostics.py) |
+| 44 | Self-test clipboard | Skip the write test when the clipboard holds non-text formats; restore only our marker | done (diagnostics branch merged; tests/test_diagnostics.py) |
+| 45 | `--serve` languages | Pass `whisper.languages` through | done (diagnostics branch merged; tests/test_diagnostics.py) |
+| 46 | NO_PROXY wildcards | Normalise `*.host` entries before downloads | done (Windows branch merged; tests/test_windows_platform.py); needs a hands-on check on Windows |
+| 47 | Doctor voice commands | Say "disabled" when they are | done (diagnostics branch merged; tests/test_diagnostics.py) |
+| 48 | Doctor model check | Reject empty/incomplete model folders | done (diagnostics branch merged; tests/test_diagnostics.py) |
+| 49 | Overlay menu tick | Refresh the tray menu after a change; overlay position in Settings | done (tray tick + pill rows in Settings) |
 | 50 | Local model source dropped | Keep `whisper.models.<key>` overrides on save | in progress (agent B, worktree branch, not merged) |
-| 51 | Ctrl+Win opens Start | Send a mask key while a Win chord is held (the AutoHotkey technique) | in progress (agent D, worktree branch, not merged) |
+| 51 | Ctrl+Win opens Start | Send a mask key while a Win chord is held (the AutoHotkey technique) | done (Windows branch merged; tests/test_windows_platform.py); needs a hands-on check on Windows |
 | 52 | Invalid hotkey | Validate in Settings; fall back to the default at start | in progress (agent B; hub Settings validation still mine, worktree branch, not merged) |
-| 53 | Hidden console | `console.start_hidden` works in the release build (relaunch windowless) | in progress (agent D, worktree branch, not merged) |
+| 53 | Hidden console | `console.start_hidden` works in the release build (relaunch windowless) | done (Windows branch merged; tests/test_windows_platform.py); needs a hands-on check on Windows |
 | 54 | Broken settings file | Fail closed: last good copy, or safe defaults with risky features off, plus a loud notice | in progress (agent B, worktree branch, not merged) |
 | 55 | Tray save loses edits | Merge into the file on disk before saving | in progress (agent B, worktree branch, not merged) |
 | 56 | Code dictation (discussion) | Language-aware filler removal, final-period order, code preset docs | partly done: fillers only for English, final period stripped before spoken cues. Still todo: code-preset docs, reply |
@@ -70,3 +70,18 @@ decision for the maintainer, not taken autonomously).
   validation using agent B's validator, tests for `hallucination_guard.py`
   and the language-aware filler rule, #40 reply (held: needs a keyboard-hook
   backend), docs, CHANGELOG 0.25.0, version bump, CI, tag, issue replies.
+
+## Security review of contributions (2026-12-08)
+
+All five external contributions (PRs #62, #63, #64, #66 and JosephAyo's
+branch) and the four agent branches were read in full and scanned for network
+calls, process launches, dynamic code, encoded blobs, binaries, CI/build
+changes and dependency changes. Findings: no CI, script or binary changes; no
+obfuscated or dynamic code. The only sensitive spots, all reviewed as safe:
+a fixed read-only PowerShell WMI query for the Intel GPU name (#63); an
+exact-pinned `openvino-genai` install that runs only after the user accepts
+GPU setup (#63); OpenVINO models downloaded only from the official OpenVINO
+org on Hugging Face (#63); the windowless relaunch of the app's own
+`pythonw.exe` with the same arguments (#53). One privacy fix was made: the
+NO_PROXY rewrite (#46) now logs a count instead of the proxy bypass values,
+because app.log goes into bug-report bundles.

@@ -48,7 +48,10 @@ def apply() -> list:
         normalized = normalize_no_proxy(value)
         if normalized != value:
             os.environ[name] = normalized
-            note = f"Rewrote wildcard proxy bypass entries in {name}: {value!r} -> {normalized!r}"
+            # A count, never the values: proxy bypass lists name internal
+            # hosts, and app.log goes into bug-report bundles.
+            changed = sum(1 for old, new in zip(value.split(','), normalized.split(',')) if old != new)
+            note = f"Rewrote {changed} wildcard proxy bypass entr{'y' if changed == 1 else 'ies'} in {name} (*.host -> .host)"
             logger.info(note)
             notes.append(note)
     return notes

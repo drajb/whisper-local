@@ -3796,12 +3796,12 @@ class UserReportedLateSeptemberTests(unittest.TestCase):
         import time
         event = threading.Event()
 
+        # Process events only once the shutdown poll is due, so nothing else
+        # (a stray focus or close event) gets a chance to run in between.
         def drive(root):
             event.set()  # SIGTERM arrives while the window is open
-            deadline = time.time() + 3
-            while time.time() < deadline:
-                root.update()   # lets the shutdown poll run
-                time.sleep(0.05)
+            time.sleep(0.4)
+            root.update()   # runs the due shutdown poll, which calls quit()
         calls, on_close, mark = self._run_welcome(drive, shutdown_event=event)
         self.assertIn('quit', calls)
         self.assertEqual(calls[-1], 'destroy')
@@ -4901,11 +4901,16 @@ class MicReleaseOnPauseTests(unittest.TestCase):
             start.assert_called_once()
 
     def test_no_recording_starts_while_the_mic_is_released(self):
+        import contextlib
+        import io
         rec = self._recorder()
         self.assertFalse(rec.start_recording(), 'released: there is no stream to record from')
         self.assertFalse(rec.is_recording)
         rec.resume_capture()
-        self.assertTrue(rec.start_recording())
+        # Captured: start_recording() may print a waiting line with an emoji,
+        # which a cp1252 Windows console can't encode.
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(rec.start_recording())
 
     # --- a recording started right after resume waits for the microphone ---
     def test_recording_start_waits_until_the_mic_delivers_audio(self):
