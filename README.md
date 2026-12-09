@@ -32,9 +32,10 @@ No cloud. No subscription. No telemetry. Powered by [OpenAI Whisper](https://git
 </div>
 
 <p align="center">
-  <img src="docs/screenshots/welcome.png" width="32%" alt="First launch: a welcome window with a box to try dictation in">
-  <img src="docs/screenshots/settings.png" width="32%" alt="The Settings window: model, cleanup level, writing style, hotkeys">
-  <img src="docs/screenshots/cheat-sheet.png" width="32%" alt="The hotkey cheat sheet, showing your current bindings">
+  <img src="docs/screenshots/home.png" width="49%" alt="Home: words dictated, time saved, day streak, speaking speed, recent dictations and a seven-day chart">
+  <img src="docs/screenshots/history.png" width="49%" alt="History in dark mode: every dictation grouped by day, with search, copy and fix-everywhere">
+  <img src="docs/screenshots/style.png" width="49%" alt="Style: cleanup level and writing style cards with example text">
+  <img src="docs/screenshots/settings.png" width="49%" alt="Settings in dark mode: searchable, saved as you change them">
 </p>
 
 <sub>Want a real screen-recording demo here? See [`docs/demo-recording.md`](docs/demo-recording.md) — drop a `docs/demo.gif` in and uncomment the line below.</sub>
@@ -89,10 +90,14 @@ This is a **community tool**, not a product. There's no support SLA, no roadmap 
 
 ## 🎯 Features
 
+- 🪟 **A modern app window** — left-click the tray icon: **Home** (your stats and latest dictations), **History**, **Notes**, **Transcribe**, **Dictionary**, **Snippets**, **Style**, **Settings**, **Shortcuts** and **Help**, in light or dark, sharp at any display scaling
+- 🎧 **Transcribe recordings** — meetings, interviews and voice memos (mp3, m4a, wav, mp4, mov and more) to text, Markdown or SRT/VTT subtitles, offline, from the Transcribe page or `whisper-local --transcribe FILE`
+- 🗒️ **Notes** — a scratchpad for drafts you dictate straight into, saved as Markdown files on your computer
+- 🛡️ **Safe by design** — text only goes into the window where you started dictating, Enter is never pressed unless you ask for it (`clipboard.allow_auto_send: false` vetoes it everywhere), a broken settings file never re-enables what you turned off, and invented text on short clips is caught and re-decoded. See the [product principles](docs/vision.md)
 - 🎙️ **Global push-to-talk hotkey** — start recording from any app with `Ctrl+Win` (Windows) or `Fn+Ctrl` (macOS)
 - ⚡ **Pre-roll buffer + warmup** — captures the 500 ms before you press the key *and* pre-loads Whisper at boot, so the first word is never clipped and the first recording feels instant
 - 🏷️ **Terminal tab title status** — the tab shows what the app is doing (idle / recording / processing), handy when the tray icon is hidden in the overflow area
-- 🔵 **Floating level overlay** — a small pill at the screen edge shows you're being heard, with the transcript appearing next to the level bar (Wispr Flow–style). Optional [real-time streaming preview](docs/streaming.md) shows words *as you speak*. *(Windows; the macOS menu-bar icon shows status instead.)*
+- 🔵 **Recording pill** — a small capsule at the screen edge with a live waveform shows you're being heard, with the transcript appearing next to it (Wispr Flow–style); it turns violet while transcribing and tells you why if something fails. Optional [real-time streaming preview](docs/streaming.md) shows words *as you speak*. *(Windows; the macOS menu-bar icon shows status instead.)*
 - 📝 **Inline voice formatting** — say "comma", "period", "question mark", "new paragraph", "open quote", etc. mid-sentence. **Fully customizable** for any language via `postprocess.inline_formatting_replacements` (e.g. map Polish phrases to punctuation, or "arrow" → →)
 - 🌍 **Languages you speak** — list them (`whisper.languages: [en, fr]`) and auto-detection picks only from those, so a short or accented clip is never transcribed as a language you don't speak. Speak one that isn't on the list and it asks whether to add it
 - 🔇 **Silent-mic warning while you talk** — if the microphone delivers no sound at all (muted, blocked by a permission, unplugged), you're told one second in, not after you've finished speaking
@@ -125,21 +130,21 @@ This is a **community tool**, not a product. There's no support SLA, no roadmap 
 - 🧹 **Optional LLM cleanup** — pipe transcripts through a local [Ollama](https://ollama.ai) model for punctuation / capitalisation polish (off by default, fully local)
 - 📜 **Recent transcriptions** — last 10 results in the tray menu, click to copy back
 - 🔧 **Settings backup/restore** — `--export-settings` / `--import-settings` for portability
-- 🖥️ **Settings UI** — `whisper-local --settings` opens a GUI settings window (no YAML editing required)
-- 📜 **Transcript history** — `whisper-local --history` opens a searchable log of everything you've dictated
+- 🖥️ **Settings** — searchable, saved as you change them, no YAML editing required (`whisper-local --settings`)
+- 📜 **History** — every dictation, grouped by day and searchable, with copy and export (`whisper-local --history`)
 - 📖 **Vocabulary corrections** — map one canonical spelling to every way Whisper mishears it (`CAPEX: [cap x, copics]`), applied in a single pass with longest-match-wins
-- 🧠 **Self-improving accuracy** — from the history window, turn any misrecognition into a permanent correction ("Fix this everywhere…"), or let it mine your own history for names to add to your dictionary ("Suggest hotwords"). All offline; corrections apply on your next dictation, no restart
+- 🧠 **Self-improving accuracy** — from the History page, turn any misrecognition into a permanent correction ("Fix this everywhere…"), or let it mine your own history for names to add to your dictionary ("Suggest words"). All offline; corrections apply on your next dictation, no restart
 - 🎞️ **Transcribe recordings** — `whisper-local --transcribe meeting.m4a` turns an audio or video file into plain text, Markdown or SRT/VTT subtitles. It runs offline on the model and backend you dictate with, and reads mp3, m4a, wav, mp4, mov and more without an ffmpeg install
 - 🔊 **System-audio capture** *(experimental)* — `whisper-local --transcribe-system` transcribes what you *hear* (meetings, videos), not just the mic (`pip install 'whisper-local[loopback]'`, Windows-first)
 - 🔔 **Opt-in update notifications** — daily GitHub release check, fully offline by default (`update_check.enabled: true` to opt in)
 - 🎚️ **Noise suppression** — spectral gating via `noisereduce`, off by default (`pip install 'whisper-local[noise]'`)
 - 🩺 **`--selftest`** — one-command sanity check (mic, model, transcription, clipboard) — perfect for first-launch
-- 🎯 **Hotkey cheat sheet** — `whisper-local --cheat-sheet` or tray menu — shows your *current* configured hotkeys at a glance
+- 🎯 **Shortcuts page** — your *current* hotkeys as key caps (`whisper-local --cheat-sheet` or tray → Hotkeys)
 - 📦 **`--bundle-logs`** — zip up redacted logs + diagnostics for bug reports with one command
 - 🌐 **Local OpenAI-compatible API** — `whisper-local --serve` exposes `POST /v1/audio/transcriptions` on `localhost:7777` for Cursor, Open WebUI, anything that speaks OpenAI Whisper API
-- 🛡️ **Auto-recovery** — silently reconnects when a USB mic is unplugged mid-recording
+- 🛡️ **Auto-recovery** — follows the system's default microphone, and reconnects when a USB mic is unplugged or a Bluetooth headset is switched off and on
 - 🛡️ **Crash reports** — uncaught errors write a self-contained dump to disk
-- 🪟 **System tray UI** — model selection, mic selection, profile switch, diagnostics
+- 🪟 **System tray** — left-click opens the app window; right-click for model, microphone, profile, pause and diagnostics. The icon shows idle, recording, transcribing and paused
 - 🍎 **Cross-platform** — Windows 10+, macOS
 
 ---
@@ -201,6 +206,8 @@ First launch downloads the default [`base`](https://huggingface.co/Systran/faste
 | Stop & auto-send (Enter) | `Alt` | `Option` |
 | Cancel | `Esc` | `Shift` |
 | Voice command mode | `Alt+Win` | `Fn+Command` |
+| Open the app window | left-click the tray icon | click the menu-bar icon → Open |
+| Pause hotkeys and microphone | `Ctrl+Alt+Win` | `Ctrl+Option+Command+Space` |
 
 ### Verify everything works
 
@@ -214,7 +221,7 @@ Runs through Python version, dependencies, config validation, audio devices, mod
 
 ## ✍️ Smart editing
 
-Say it naturally; it gets typed the way you'd have written it. Everything runs offline, with no LLM. One setting, **Cleanup** (Settings → Post-process, or `postprocess.cleanup`), picks how much gets tidied:
+Say it naturally; it gets typed the way you'd have written it. Everything runs offline, with no LLM. One setting, **Cleanup** (the Style page, or `postprocess.cleanup`), picks how much gets tidied:
 
 | Cleanup | What changes |
 |---|---|
@@ -385,6 +392,7 @@ Delete the file and restart to reset to defaults. Highlights:
 | `whisper.language` | `auto` | Auto-detect or specific language code |
 | `whisper.hotwords` | `[]` | Words the model should favour — names, jargon |
 | `whisper.languages` | `[]` | The languages you dictate in, e.g. `[en, fr]`: auto-detection picks only from these |
+| `whisper.hallucination_guard` | `true` | Re-decodes a short clip that came back as a long paragraph or a repeated loop, without the prompt and hotwords |
 | `hotkey.recording_hotkey` | `ctrl+win` | Configurable |
 | `hotkey.recording_mode` | `push_to_talk` | `push_to_talk` (hold to talk) or `toggle` |
 | `hotkey.double_tap_to_lock` | `false` | Double-tap the record hotkey for hands-free recording |
@@ -402,6 +410,9 @@ Delete the file and restart to reset to defaults. Highlights:
 | `vad.vad_realtime_enabled` | `true` | Auto-stop on silence |
 | `clipboard.auto_paste` | `true` | `false` = copy only |
 | `clipboard.delivery_method` | `paste` | `paste` (Ctrl+V) or `type` (direct injection) |
+| `clipboard.allow_auto_send` | `true` | `false` = nothing ever presses Enter after delivery, whatever a hotkey or app rule asks for |
+| `clipboard.paste_only_into_original_target` | `true` | If focus moved while you dictated, show the text in a window instead of typing it elsewhere (Windows) |
+| `console.start_hidden` | `false` | Windows: run without a console window (the app restarts itself windowless) |
 | `voice_commands.enabled` | `true` | Enable command mode |
 | `audio.host` | `null` | `WASAPI` recommended on Windows for low latency |
 
@@ -422,9 +433,11 @@ whisper-local --export-settings DIR        # Back up user_settings + commands
 whisper-local --import-settings DIR        # Restore from a backup
 whisper-local --export-transcripts FILE    # Dump history (.txt/.md/.csv)
 whisper-local --import-vocab FOLDER        # Mine a folder for hotwords
-whisper-local --settings           # Open the settings GUI (no YAML editing required)
-whisper-local --history            # Browse and search transcript history
-whisper-local --cheat-sheet        # Show your currently configured hotkeys
+whisper-local --hub [PAGE]         # Open the app window (home, history, notes, transcribe, dictionary, snippets, style, settings, shortcuts, help)
+whisper-local --settings           # Open the window at Settings
+whisper-local --history            # Open the window at History
+whisper-local --notes              # Open the window at Notes
+whisper-local --cheat-sheet        # Open the window at Shortcuts (your hotkeys)
 whisper-local --selftest           # Run an automated self-test (mic, model, transcription)
 whisper-local --bundle-logs        # Create a redacted diagnostic zip for bug reports
 whisper-local --serve              # Run a local OpenAI-compatible Whisper API on :7777
@@ -465,8 +478,8 @@ Launching while an instance is already running **takes over** — the old one is
 
 Whisper Local makes the following network calls and **no others**:
 
-1. **First launch only:** downloads the Whisper model from `huggingface.co` into your local cache.
-2. **GPU onboarding (opt-in):** if you accept the GPU setup prompt, `pip install` pulls CUDA / ROCm runtime packages from PyPI / `repo.radeon.com`.
+1. **Model downloads:** the first launch (and switching to a model you don't have yet) downloads it from `huggingface.co` into your local cache. Offline machines can use `--import-model` instead.
+2. **GPU onboarding (opt-in):** if you accept the GPU setup prompt, `pip install` pulls CUDA, ROCm or Intel OpenVINO runtime packages from PyPI / `repo.radeon.com`.
 3. **Update check (opt-in, off by default):** once a day asks `api.github.com` for the latest release tag. Nothing but the app version leaves the machine.
 4. **Ollama (opt-in, off by default):** text goes to whatever Ollama endpoint you configure, `localhost` unless you change it.
 
@@ -476,7 +489,8 @@ During dictation, **zero network traffic**. Every entry point is in [`onboarding
 
 ## 📦 Tech stack
 
-`faster-whisper` · `ctranslate2` · `sounddevice` · `ten-vad` · `pyperclip` · `pystray` · `ruamel.yaml` · `playsound3`
+`faster-whisper` · `ctranslate2` · `PyAV` · `sounddevice` · `ten-vad` · `pyperclip` · `pystray` · `Pillow` · `tkinter` · `ruamel.yaml` · `playsound3`  
+**Optional:** `pywhispercpp` (whisper.cpp) · `openvino-genai` (Intel GPUs) · `noisereduce` · `soundcard`
 **Windows-only:** `global-hotkeys` · `pywin32` · ctypes `SendInput`
 **macOS-only:** `pyobjc-framework-Quartz` · `pyobjc-framework-ApplicationServices`
 
@@ -484,6 +498,7 @@ During dictation, **zero network traffic**. Every entry point is in [`onboarding
 
 ## 📚 Documentation
 
+- **[docs/vision.md](docs/vision.md)** — the product's principles: most helpful, never at the users' expense, and how contributions are reviewed
 - **[docs/troubleshooting.md](docs/troubleshooting.md)** — symptom → cause → fix table for the most common issues
 - **[docs/faq.md](docs/faq.md)** — privacy, comparisons (Whisper.cpp / WSR / Wispr Flow / Dragon), model picks, GPU notes
 - **[docs/distribution.md](docs/distribution.md)** — how releases work (standalone `.exe`, PyPI, winget, Homebrew) and how to ship one

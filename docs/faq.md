@@ -64,7 +64,7 @@ Dragon is a paid product (~$500 perpetual or subscription), Windows-only, with g
 - **`medium` (~1.4 GB)** — recommended for GPUs. Excellent accuracy.
 - **`large-v3` (~2.9 GB)** — best, GPU strongly recommended.
 
-Change in Settings → General → Model, or `whisper.model` in `user_settings.yaml`.
+Change in Settings → Dictation → Model, or `whisper.model` in `user_settings.yaml`.
 
 ### Does GPU acceleration matter?
 A lot. With a modern NVIDIA GPU (`device: cuda`, `compute_type: float16`):
@@ -158,3 +158,25 @@ GitHub Discussions for now: <https://github.com/drajb/whisper-local/discussions>
 
 ### Can I pay for support / priority?
 This is a community project maintained on a best-effort basis. No paid tier exists.
+
+## Can I dictate code, or mix languages in one sentence?
+
+Yes. A setup that works well for code and for switching between, say,
+Russian, English and German (thanks @magicprinc, #56):
+
+```yaml
+whisper:
+  language: auto
+  languages: [ru, en, de]   # detection only picks from these
+postprocess:
+  cleanup: none             # keep every word as spoken
+  list_formatting: false
+  strip_trailing_period: true
+```
+
+Filler words like "um" are only removed from English dictation, so German
+"um 15 Uhr" stays intact. Use per-app rules to make code editors copy-only or
+`style: verbatim`, and keep `initial_prompt` short (a term list rather than
+instructions), since Whisper can echo a long prompt back on short clips.
+Spoken punctuation works best with explicit cues ("symbol period", "equals
+sign") rather than bare words that also occur in prose.

@@ -117,5 +117,28 @@ class OverlayMenuTests(unittest.TestCase):
         self.assertFalse(first[1](None) and position['value'] != 'bottom-center')
 
 
+
+class SnippetImportTests(unittest.TestCase):
+    # Snippets can be imported from a local CSV (header optional) or from
+    # "phrase -> text" lines, the two formats people keep shortcut lists in.
+    def _parse(self, text):
+        try:
+            import tkinter  # noqa: F401
+        except ImportError:
+            self.skipTest('tkinter not installed')
+        from whisper_key.ui.pages.snippets import parse_import
+        return parse_import(text)
+
+    def test_csv_with_and_without_a_header(self):
+        rows = self._parse('trigger,expansion' + chr(10) + 'my email,a@b.c' + chr(10) + '"sign off","Best,' + chr(10) + 'Alex"' + chr(10))
+        self.assertEqual(rows, [('my email', 'a@b.c'), ('sign off', 'Best,' + chr(10) + 'Alex')])
+        self.assertEqual(self._parse('my site,https://x.y'), [('my site', 'https://x.y')])
+
+    def test_arrow_lines(self):
+        rows = self._parse('my email -> a@b.c' + chr(10) + 'my linkedin → https://l.in/x' + chr(10))
+        self.assertEqual(rows, [('my email', 'a@b.c'), ('my linkedin', 'https://l.in/x')])
+        self.assertEqual(self._parse(''), [])
+
+
 if __name__ == '__main__':
     unittest.main()

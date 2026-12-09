@@ -2214,7 +2214,10 @@ class OpenVinoBackendTests(unittest.TestCase):
     def test_intel_gpu_classification(self):
         if sys.platform != "win32":
             self.skipTest("Windows-only platform module")
-        from whisper_key.platform.windows.gpu import _classify_gpu
+        try:
+            from whisper_key.platform.windows.gpu import _classify_gpu
+        except ImportError as e:   # the lean CI env has no pywin32
+            self.skipTest(f"Windows platform package not importable: {e}")
         self.assertEqual(_classify_gpu("intel", "Intel(R) Arc(TM) Pro 140T GPU (16GB)"), "intel")
         self.assertEqual(_classify_gpu("intel", "Intel(R) Iris(R) Xe Graphics"), "intel")
         # Old UHD iGPUs run OpenVINO too slowly to promote via onboarding
@@ -2224,6 +2227,8 @@ class OpenVinoBackendTests(unittest.TestCase):
         self.assertEqual(_classify_gpu("amd", "AMD Radeon RX 6800"), "amd_rdna2+")
 
     def test_onboarding_intel_config_flip(self):
+        # onboarding imports the platform package, which needs pywin32/pyobjc.
+        reimport_under(self, fake_platform_modules())
         from whisper_key.onboarding import _enable_gpu_config
 
         class FakeCM:

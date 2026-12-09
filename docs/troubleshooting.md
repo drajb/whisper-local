@@ -14,12 +14,19 @@ This creates a zip with redacted logs, `--doctor` output, and recent crashes. At
 
 | Symptom | Most likely cause | Fix |
 |---|---|---|
+| Dictated text opened in a "Dictation captured" window instead of being typed | You switched windows (or fields) while talking or while it transcribed, so it wasn't typed into the wrong place | Copy it from the window. To always paste wherever focus is, set `clipboard.paste_only_into_original_target: false` |
+| Chat apps no longer send the message after dictating (0.25.0) | Pressing Enter is opt-in now (#41) | Use the auto-send hotkey (`Alt`) for one dictation, or add `- id: chat-apps` with `auto_send: true` to `app_rules.yaml` |
+| "Your settings file couldn't be read" at start | `user_settings.yaml` has a YAML error, so the app runs on your last good copy, or safe defaults (#54) | Fix the file (the message says where), or delete it to start fresh. Settings can't be saved until it reads again |
+| A hotkey was "replaced by its default" or switched off | The key name isn't one the hotkey backend knows (#52) | Use names like `ctrl+alt+space`. Settings shows why a key is refused; `--doctor` lists replacements |
+| A short clip produced a long, unrelated paragraph or a repeated phrase | Whisper invented text, often from a long `initial_prompt` (#57) | 0.25.0 re-decodes such clips automatically. Keep `initial_prompt` short; prefer `hotwords` for names |
+| After switching a Bluetooth headset off and on, recordings were empty (0.24.1 and older) | The input stream stopped without an error (#61) | Fixed in 0.25.0: the mic is reopened before the next recording. On older versions, restart the app |
+| Ctrl+Win opened the Start menu (0.24.1 and older) | The hotkey backend can't swallow keys (#51) | Fixed in 0.25.0. Or use a hotkey without Win |
 | "Windows protected your PC" (SmartScreen) when running the `.exe` | The app is open-source but not code-signed (certificates cost money) | Click **More info → Run anyway**. Verify the download with the `.sha256` file from the release if you want certainty |
 | First `.exe` launch sits for minutes with no window | It is installing the app's libraries from PyPI (one-time; Python itself is built into the `.exe` since 0.22.0) | Wait it out — subsequent launches are instant. Then the Whisper model download (~141 MB) follows |
 | `.exe` 0.21.0 or older: `download failed: …python-build-standalone… operation timed out` | Old builds fetched Python from github.com on first launch with their own HTTP client, which ignores the Windows proxy settings | Use 0.22.0 or later, which has Python built in. If a corporate network also blocks PyPI, use `pip install whisper-local` with your usual proxy settings instead |
 | Startup fails with `OSError: [WinError 193]` on a Snapdragon / Windows-on-ARM PC (0.22.0 and older) | The voice-activity library chose its DLL from the PC's CPU (ARM64) instead of Python's (x64, emulated) and loaded the 32-bit one | Fixed in 0.22.1. On a native ARM64 Python, voice activity detection is turned off rather than crashing (`--doctor` shows it), but the speech engine has no ARM64 build yet, so install the **x64** Python from python.org; it runs under emulation |
 | One antivirus engine on VirusTotal flags `whisper-local.exe` | The `.exe` is unsigned and unpacks a standard Python runtime, which some heuristics treat as suspicious (e.g. "vcruntime140 sideloading": Python ships that Microsoft runtime DLL next to `python.exe`) | Verify the file instead of trusting the score: `gh attestation verify whisper-local.exe --repo drajb/whisper-local` proves it was built by this repo's CI, or compare its SHA-256 with the release's `.sha256` file. Or install with `pip install whisper-local` |
-| Recording starts but no text appears | Default Whisper task changed accidentally | Settings → General → Language = `auto` (or your language); Profile = `Dictation` |
+| Recording starts but no text appears | Default Whisper task changed accidentally | Settings → Dictation → Language = `auto` (or your language); Profile = `Dictation` |
 | First word is cut off | (Should be fixed by pre-roll) Mic was slow to wake | Check `audio.host` is set to `WASAPI` on Windows |
 | Hotkey does nothing | Another app holds the same combination | Change `hotkey.recording_hotkey` in Settings; restart |
 | No hotkey does anything and the tray icon is grey | The app is paused | Press the pause hotkey again (`Ctrl+Alt+Win`), or untick **Pause hotkeys and microphone** in the tray menu |
@@ -33,8 +40,8 @@ This creates a zip with redacted logs, `--doctor` output, and recent crashes. At
 | App seems frozen on launch | Whisper model is downloading (first run) | Wait — `tiny` is ~75 MB, `large` is ~2.9 GB. Watch `%APPDATA%\whisperkey\app.log` |
 | "Could not register hotkeys" | Another instance is already running, or another app owns the combo | `whisper-local --quit` then relaunch. Or change the hotkey |
 | GPU not used despite `device: cuda` | CTranslate2 CUDA runtime not installed | Run `whisper-local --setup` and accept the GPU install prompt |
-| Transcription accuracy is poor | Tiny model + noisy environment | Settings → General → Model = `base` or `small`. Settings → Audio → Noise suppression = on (`pip install 'whisper-local[noise]'`) |
-| `Ollama unreachable` in tray | Ollama service not running locally | `ollama serve` in a terminal, or disable in Settings → Post-process |
+| Transcription accuracy is poor | Tiny model + noisy environment | Settings → Dictation → Model = `base` or `small`. Settings → Audio → Noise suppression = on (`pip install 'whisper-local[noise]'`) |
+| `Ollama unreachable` in tray | Ollama service not running locally | `ollama serve` in a terminal, or turn off Settings → AI polish → Polish with a local AI |
 | Text appears twice in chat apps | `auto_send_key` pressed by accident | The Esc cancel + retry; consider switching off auto-send for that app via `app_rules.yaml` |
 | Audio device unplugged mid-recording | USB mic disconnect | App should auto-recover to default input. If not, restart and tell the maintainer |
 | Settings change didn't take effect | Hotkeys / device changes require restart | Quit and relaunch the app |

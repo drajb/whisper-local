@@ -2,79 +2,149 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.25.0]
 
-### Fixed
-- **Windows login autostart no longer exits when the clipboard self-test races startup clipboard contention** (#65). With `delivery_method: "paste"`, the clipboard self-test is now deferred until the first paste and retried up to five times with one-second backoff before degrading gracefully.
-- **Transcribing a file crashed with a `TypeError`** (#59). faster-whisper
-  1.2.1 passes an argument to PyAV that PyAV 19 removed, so a fresh install
-  could not decode any file. PyAV is now capped below 19 until a
-  faster-whisper release includes the upstream fix
-  (SYSTRAN/faster-whisper#1495). Live dictation was never affected. Thanks
-  @magicprinc for the report and the diagnosis.
+The biggest release yet: a new main window with a modern design, file
+transcription and notes, a round of safety work so the app never types or
+sends anything you didn't intend, and fixes for every open issue. Thank you
+to everyone who reported, diagnosed and contributed.
+
 ### Added
-- **Transcribe a recording from the command line** (#58).
-  `whisper-local --transcribe meeting.m4a` writes `meeting.txt` next to the
-  file. Add `--format md`, `srt` or `vtt` for Markdown or subtitles, and
-  `--output PATH` to write it somewhere else. Audio and video files both work.
-  It uses the model and backend you dictate with. With
-  `whisper.backend: whisper_cpp` on an M4 Pro, an hour of audio takes about
-  three minutes. faster-whisper on the CPU takes over twenty. It runs next to
-  an open instance without taking it over.
+- **A new main window** (left-click the tray icon, or `whisper-local --hub`).
+  One place for everything, with a sidebar:
+  - **Home:** your words dictated, time saved, day streak, speaking speed, a
+    seven-day chart, your latest dictations one click from the clipboard, and
+    a tip.
+  - **History:** every dictation, grouped by day, searchable, with copy, "fix
+    everywhere" (a permanent correction), suggested dictionary words and
+    export to Markdown or text.
+  - **Notes:** a scratchpad for drafts that you dictate into like any other
+    app. Notes are Markdown files in your settings folder; deleting moves a
+    note to a trash folder.
+  - **Transcribe:** turn an audio or video file into text or SRT/VTT
+    subtitles (see below).
+  - **Snippets:** say a short phrase ("my email") and the full text is typed.
+    Add, edit, search, or import a list from a local CSV or "phrase -> text"
+    file. Snippets are stored in your own settings file.
+  - **Settings:** every option has a one-line explanation underneath, grouped
+    into General, Dictation, Typing your words, Formatting, Hotkeys, Audio,
+    Privacy & data, AI polish and Advanced; searchable, saved as you change
+    them, with a one-click restart when a change needs one.
+  - **Dictionary** (words and corrections), **Style** (cleanup level and
+    writing style, with examples), **Shortcuts** and **Help & docs**.
+  - Light, dark, or follow the system, everywhere (Settings → Appearance).
+  `--settings`, `--history`, `--notes` and `--cheat-sheet` open it at that
+  page; a second launch brings the open window forward.
+- **Transcribe recordings** (#58): meetings, interviews, voice memos, mp3,
+  m4a, wav, flac, ogg, mp4, mov, mkv and more, fully offline. From the
+  Transcribe page, or `whisper-local --transcribe meeting.m4a [--format
+  txt|md|srt|vtt] [--output PATH]`. It uses the model and backend you dictate
+  with: with `whisper.backend: whisper_cpp` on an M4 Pro, an hour of audio
+  takes about three minutes. Thanks @JosephAyo for the decoding and backend
+  work.
+- **Intel GPU acceleration through a new OpenVINO backend** (#63). Arc cards
+  and Core Ultra iGPUs: `pip install "whisper-local[openvino]"`, then
+  `backend: openvino`, `device: gpu`. `medium` transcribes a 17 s clip in
+  about 1.5 s on an Arc Pro 140T, 5.4x faster than the CPU. Only the standard
+  Intel graphics driver is needed. `--doctor`, `--selftest`, `--serve`,
+  `--transcribe-system` and `--export-model`/`--import-model` support it.
+  Limits: greedy decoding, no `distil-*` models, and `whisper.languages` is
+  not used. See [docs/gpu-setup.md](docs/gpu-setup.md#intel-openvino).
+  Thanks @Syncriix.
+- **A new look everywhere:** a new app and tray icon (grey while paused),
+  light and dark themes that meet WCAG AA contrast, windows that are sharp at
+  any display scaling, a title bar in the window's own colours on Windows 11,
+  and a redesigned recording pill with a live waveform (violet while
+  transcribing, green when done, red with the reason when something fails).
+- **Settings for the recording pill** (on/off and position) and for the new
+  safety switches below.
 
-### Fixed
-- **File transcription failed on fresh installs** with `open() got an
-  unexpected keyword argument 'metadata_errors'`. faster-whisper 1.2.1 passes
-  that argument to PyAV, and PyAV 19 dropped it.
-  SYSTRAN/faster-whisper#1495 fixes it upstream but isn't released yet. The
-  app now decodes files with PyAV itself, so whisper.cpp never needs a system
-  `ffmpeg` either.
-- **`--transcribe 5` started a system-audio capture.** argparse read the
-  undeclared `--transcribe` as short for `--transcribe-system`.
 ### Changed
-- **Listen to music on a Bluetooth headset while the app runs: pausing now
-  releases the microphone, not only the hotkeys.** An open microphone forces a
-  Bluetooth headset into its hands-free mode, which is mono and telephone
-  quality. The app keeps one capture stream open from startup so the first
-  word is never clipped, so music on the headset sounded like a phone call
-  until you quit the app. The pause hotkey and the tray's pause item now close
-  that stream, and the headset switches back to stereo. Resume opens the
-  stream again; the pre-roll buffer refills within half a second. The OS
-  microphone indicator also goes off while paused. Details:
-  - **Behaviour change:** a recording in progress is no longer thrown away
-    when you pause. It ends as if you had pressed the stop key, transcribed
-    and delivered, and then the app pauses. Set
-    `hotkey.pause_discards_recording: true` (Settings → Hotkeys, under the
-    pause hotkey) for the old behaviour. A transcription that is already
-    running finishes either way, as before.
-  - The default-microphone watcher leaves the closed stream alone while
-    paused. If the default changed in the meantime (headset switched off),
-    resume opens the new one straight away.
-  - Switching microphones from the tray while paused does not reopen the mic.
-  - The tray icon turns grey while paused and its tooltip says so, so the
-    state stays visible after the notification is gone.
-  - The tray item and the cheat sheet now read **Pause hotkeys and
-    microphone**, since that is what pausing does. The Settings row reads
-    **Pause hotkeys and mic**, with a note underneath.
-  - A recording started while the microphone is still opening, right after a
-    resume, waits for it. The start sound plays once the microphone delivers
-    audio, so it always means "speak now" and no first word is clipped.
-### Added
-- **Intel GPU acceleration via a new OpenVINO backend.** CTranslate2 only
-  speaks CUDA/ROCm, so Intel Arc cards and Core Ultra iGPUs were stuck on CPU.
-  `pip install "whisper-local[openvino]"` plus `backend: openvino`,
-  `device: gpu` runs Whisper through `openvino_genai.WhisperPipeline` on the
-  Intel GPU — measured on an Arc Pro 140T iGPU, `medium` transcribes a 17 s
-  recording in ~1.5 s, 5.4x faster than the default backend on CPU. Only the
-  standard Intel graphics driver is required (no oneAPI, no toolkits). Models
-  download pre-converted (int8/fp16) from HuggingFace; `--export-model` /
-  `--import-model` support the new format for offline machines; `--doctor`
-  reports OpenVINO devices, and `--selftest`, `--serve` and
-  `--transcribe-system` run on the backend too. `device: npu` and `auto` are
-  accepted as experimental options. Limitations: greedy decoding only
-  (upstream), the `distil-*` models have no OpenVINO variant, and
-  `whisper.languages` is not supported (auto-detection covers all languages).
-  See [docs/gpu-setup.md](docs/gpu-setup.md#intel-openvino).
+- **Pausing also releases the microphone** (#64). The OS mic indicator goes
+  off and a Bluetooth headset switches back to stereo music quality. Resume
+  reopens it, and a recording started right after waits until the mic
+  delivers audio, so the start sound always means "speak now". A recording in
+  progress when you pause is now transcribed and delivered (set
+  `hotkey.pause_discards_recording: true` to throw it away instead). Thanks
+  @Syncriix.
+- **Dictation never presses Enter unless you ask for it** (#41). The shipped
+  chat-apps rule pastes without sending; opt back in per app with
+  `auto_send: true` in `app_rules.yaml`, or use the auto-send hotkey for one
+  dictation. New `clipboard.allow_auto_send` (Settings: "Allow pressing Enter
+  after dictating"): set it to false and nothing ever presses Enter for you.
+- **Text only goes where you started dictating** (#42, Windows). If you switch
+  windows while talking or while it transcribes, the text opens in the
+  "dictation captured" window instead of being typed somewhere else.
+  `clipboard.paste_only_into_original_target: false` restores the old
+  behaviour. Browsers, Electron and Java apps have one window handle, so a
+  switch between fields inside them isn't detected.
+- **A cancelled recording can be brought back:** tray → Retry last dictation
+  (in memory only, until the next recording).
+- **Settings changes edit only the setting that changed** (#55). A change from
+  the tray or the main window no longer rewrites `user_settings.yaml` from the
+  values loaded at startup, so edits you made to the file while the app ran,
+  and your comments, survive. Saves are atomic.
+- **Fillers are only removed from English dictation** (#56). In German "um" is
+  a word ("um 15 Uhr"). And the automatic final period is now stripped before
+  spoken punctuation, so a period you say at the end is kept.
+- Tests now run with `python -m unittest discover -s tests -t .`.
+
+### Fixed
+- **Invented text on short clips** (#57). A short clip that came back as a
+  long paragraph (often an echo of a long `initial_prompt`) or as one phrase
+  repeated is now decoded again without the prompt and hotwords, and any loop
+  left is collapsed. `whisper.hallucination_guard` (on). Thanks @magicprinc.
+- **A broken `user_settings.yaml` re-enabled things you had turned off** (#54).
+  The app now keeps `user_settings.last-good.yaml` and runs on it if your file
+  can't be read; with no copy, it starts on safe defaults with voice commands,
+  auto-send and auto-paste off. It says so in the console and the tray,
+  `--doctor` reports it, and your broken file is never overwritten.
+- **An invalid hotkey stopped the app from starting** (#52). It now falls
+  back to the default (hotkeys that act on their own, like auto-send, are
+  switched off instead) with a warning, and Settings refuses an invalid
+  hotkey with the reason.
+- **Saving settings dropped a local model `source` under a built-in model**
+  and re-downloaded the model (#50).
+- **Ctrl+Win opened the Start menu** (#51). Hotkeys with the Win key now send
+  one unused key (0xE8) while Win is held, the technique AutoHotkey uses, so
+  Start stays closed.
+- **`console.start_hidden` did nothing in the released app** (#53). It now
+  restarts itself windowless with the bundled `pythonw.exe`.
+- **Model downloads failed when `NO_PROXY` had wildcard entries** like
+  `*.example.com` (#46). They are rewritten to `.example.com`, the same
+  meaning, for the app's own process.
+- **After a Bluetooth headset was switched off and on, recordings stayed
+  empty** until a restart (#61). A microphone stream that stops delivering
+  audio is now reopened before the next recording.
+- **Windows login autostart quit** when another program held the clipboard at
+  sign-in (#65). The clipboard check now happens before the first paste, with
+  retries. Thanks @klajdo-f.
+- **File transcription crashed with a `TypeError` on PyAV 19** (#59). Files
+  are decoded with PyAV directly, and PyAV is also capped below 19 until
+  faster-whisper ships the upstream fix. Thanks @magicprinc and @cajcodes.
+- **`--transcribe 5` started a system-audio capture**, because the option
+  wasn't declared.
+- **`--selftest`** reported success after a transcription error (#43), and
+  could wipe images or formatted text from the clipboard (#44); it now checks
+  the engine's error, names the device that ran, skips the clipboard write
+  when the clipboard holds rich content, and restores only its own marker.
+- **`--serve`** ignored `whisper.languages` (#45); a request's own `language`
+  still wins.
+- **`--doctor`** called disabled voice commands "in effect" (#47) and called
+  an incomplete local model folder OK (#48).
+- **The tray's overlay-position menu** kept the old entry ticked (#49).
+- Several Settings, History and welcome-window details: text that was cut off,
+  an add-word dialog that clipped its buttons at 150% scaling, and windows
+  that could be freed on the wrong thread on macOS.
+
+### Security
+- Every contribution in this release was read in full, including tests, docs,
+  dependencies and build files, and checked for network calls, process
+  launches, dynamic code, encoded blobs and binaries. The checklist is in the
+  new [docs/vision.md](docs/vision.md), the product's standing principles,
+  and in CONTRIBUTING.md.
+- The `NO_PROXY` rewrite logs a count, never your proxy bypass list, because
+  `app.log` goes into bug-report bundles.
 
 ## [0.24.1]
 

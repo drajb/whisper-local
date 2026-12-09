@@ -31,26 +31,26 @@ decision for the maintainer, not taken autonomously).
 | 47 | Doctor voice commands | Say "disabled" when they are | done (diagnostics branch merged; tests/test_diagnostics.py) |
 | 48 | Doctor model check | Reject empty/incomplete model folders | done (diagnostics branch merged; tests/test_diagnostics.py) |
 | 49 | Overlay menu tick | Refresh the tray menu after a change; overlay position in Settings | done (tray tick + pill rows in Settings) |
-| 50 | Local model source dropped | Keep `whisper.models.<key>` overrides on save | in progress (agent B, worktree branch, not merged) |
+| 50 | Local model source dropped | Keep `whisper.models.<key>` overrides on save | done (settings-safety branch merged; tests/test_config_safety.py; Settings validates hotkeys) |
 | 51 | Ctrl+Win opens Start | Send a mask key while a Win chord is held (the AutoHotkey technique) | done (Windows branch merged; tests/test_windows_platform.py); needs a hands-on check on Windows |
-| 52 | Invalid hotkey | Validate in Settings; fall back to the default at start | in progress (agent B; hub Settings validation still mine, worktree branch, not merged) |
+| 52 | Invalid hotkey | Validate in Settings; fall back to the default at start | done (settings-safety branch merged; tests/test_config_safety.py; Settings validates hotkeys) |
 | 53 | Hidden console | `console.start_hidden` works in the release build (relaunch windowless) | done (Windows branch merged; tests/test_windows_platform.py); needs a hands-on check on Windows |
-| 54 | Broken settings file | Fail closed: last good copy, or safe defaults with risky features off, plus a loud notice | in progress (agent B, worktree branch, not merged) |
-| 55 | Tray save loses edits | Merge into the file on disk before saving | in progress (agent B, worktree branch, not merged) |
-| 56 | Code dictation (discussion) | Language-aware filler removal, final-period order, code preset docs | partly done: fillers only for English, final period stripped before spoken cues. Still todo: code-preset docs, reply |
-| 57 | Hallucinated paragraphs | Output-length/repetition guard with a prompt-free retry | done: `hallucination_guard.py` + engine retry without prompt/hotwords; `whisper.hallucination_guard` (needs its own tests) |
-| 58 | File transcription | Hub Transcribe page + JosephAyo's CLI/decoder | done (merged); todo: Transcribe page model cache key should include the backend |
+| 54 | Broken settings file | Fail closed: last good copy, or safe defaults with risky features off, plus a loud notice | done (settings-safety branch merged; tests/test_config_safety.py; Settings validates hotkeys) |
+| 55 | Tray save loses edits | Merge into the file on disk before saving | done (settings-safety branch merged; tests/test_config_safety.py; Settings validates hotkeys) |
+| 56 | Code dictation (discussion) | Language-aware filler removal, final-period order, code preset docs | done (language-aware fillers, spoken final period, FAQ entry for code / mixed languages) |
+| 57 | Hallucinated paragraphs | Output-length/repetition guard with a prompt-free retry | done (tests/test_dictation_quality.py) |
+| 58 | File transcription | Hub Transcribe page + JosephAyo's CLI/decoder | done |
 | 59 | PyAV 19 | Own decoding (+ #62 cap) | done (own decoding + #62 cap) |
-| 61 | Headset reconnect | Reopen the input stream at recording start when it died | todo |
+| 61 | Headset reconnect | Reopen the input stream at recording start when it died | done (stalled-stream detection + reopen; tests/test_microphone_recovery.py) |
 | 65 | Login autostart | PR #66 | done (PR #66) |
 
 ## Release checklist
 
 - [x] Hub redesign merged to master
-- [ ] All of the above merged, tests green locally and in the CI-like env
+- [x] All of the above merged, tests green locally and in the CI-like env (600 tests)
 - [ ] CI green on Windows, macOS, Linux
-- [ ] Docs: README, CHANGELOG, project index, troubleshooting, FAQ
-- [ ] Real launch check
+- [x] Docs: README (new screenshots), CHANGELOG, project index, troubleshooting, FAQ, vision.md, CONTRIBUTING
+- [x] Real launch check (test instance, clean log, --doctor all passed)
 - [ ] Tag v0.25.0, verify PyPI and release assets
 - [ ] Reply to and close every issue; thank contributors on their PRs
 
@@ -85,3 +85,12 @@ org on Hugging Face (#63); the windowless relaunch of the app's own
 `pythonw.exe` with the same arguments (#53). One privacy fix was made: the
 NO_PROXY rewrite (#46) now logs a count instead of the proxy bypass values,
 because app.log goes into bug-report bundles.
+
+## Also in this release (from the maintainer's requests, 2026-12-08)
+
+- Settings: every row has a one-line explanation; new sections Typing your
+  words, Formatting and Privacy & data (log text, update check, audit log).
+- Snippets page redesigned after Wispr Flow's: Add new, Import (local CSV or
+  "phrase -> text"), search, examples. Stored in user_settings.yaml.
+- Light/dark/system theme across all windows (Settings → Appearance); the
+  recording pill stays dark by design.
