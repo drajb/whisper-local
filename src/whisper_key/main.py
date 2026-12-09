@@ -27,6 +27,7 @@ import sys
 import threading
 
 from .platform import app, permissions, console
+from . import proxy_env
 from .config_manager import ConfigManager
 from .terminal_title import TerminalTitle
 from .instance_manager import cleanup_pid_file, guard_against_multiple_instances
@@ -361,6 +362,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+# console.start_hidden on a launch that came with a console window (issue #53):
+# hand over to a windowless copy of the app and let this process exit. True when
+# the copy is running. The platform layer declines when there's no console to
+# lose, when this IS the copy, or when no pythonw.exe is available.
+def _relaunched_windowless(cli_args: list) -> bool:
+    try:
+        console_config = ConfigManager(quiet=True).get_console_config()
+    except Exception:
+        return False  # a broken settings file is reported by the normal startup
+    if not console_config.get('start_hidden', False):
+        return False
+    return console.relaunch_windowless(cli_args)
+
+
 def main():
     # Under pythonw.exe (windowless launch — autostart shortcuts, the pyapp .exe
     # before it allocates a console, etc.) there is no console, so sys.stdout and
@@ -384,6 +399,12 @@ def main():
                          f"ppid={os.getppid()} exe={sys.executable} argv={sys.argv}\n")
         except Exception:
             pass
+
+    # Before any command can reach Hugging Face: --transcribe, --serve,
+    # --selftest and the main app all download models, and every process of
+    # this app (tray windows included) enters through here. Logging isn't set up
+    # yet, so the main app logs the notes again once it is (issue #46).
+    proxy_notes = proxy_env.apply()
 
     parser = build_arg_parser()
     args = parser.parse_args()
@@ -500,6 +521,11 @@ def main():
         from .local_server import run_server
         sys.exit(run_server(args.serve_host, args.serve_port))
 
+    # Only the main app gets here; every one-off command above has exited. It
+    # must also come before the single-instance lock, which the child takes.
+    if _relaunched_windowless(sys.argv[1:]):
+        sys.exit(0)
+
     console.setup()
     sys.stdout.write("\033]0;Whisper Local\007")
     sys.stdout.flush()
@@ -524,6 +550,8 @@ def main():
     try:
         config_manager = ConfigManager()
         setup_logging(config_manager)
+        for note in proxy_notes:
+            logging.getLogger(__name__).info(note)
 
         # Self-heal an autostart entry left broken by the pre-0.16.2 pyapp bug
         # (issue #2): it pointed at a bare interpreter, so boot opened a Python
