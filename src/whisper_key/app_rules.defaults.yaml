@@ -5,7 +5,11 @@
 # the rule applies and overrides the global behaviour for that delivery.
 #
 # Supported overrides:
-#   auto_send:   true | false   - force ENTER after paste (auto-send)
+#   auto_send:   true | false   - force ENTER after paste (auto-send). No
+#                                 shipped rule turns this on: sending is
+#                                 opt-in, see "Sending chat messages" below.
+#                                 clipboard.allow_auto_send: false in
+#                                 user_settings.yaml vetoes it everywhere.
 #   auto_paste:  true | false   - force or suppress paste-to-cursor
 #   suppress:    true           - skip delivery entirely (only log + recent)
 #   initial_prompt: <string>    - prime Whisper with context for this app
@@ -38,16 +42,24 @@
 #   - add rules of your own (no id needed)
 #   - change one of these, by naming its id and only the keys you want different:
 #       - id: chat-apps
-#         auto_send: false
+#         style: formal
 #   - turn one off entirely:
 #       - id: terminals
 #         disabled: true
 # It hot-reloads on the next transcription.
+#
+# Sending chat messages: dictation never presses ENTER on its own. To have
+# chat apps send right after your dictation is pasted, add to app_rules.yaml:
+#       - id: chat-apps
+#         auto_send: true
+# Window titles count as matches too, so that sends in any window whose title
+# contains "Slack" or "Discord". The auto-send hotkey sends for one dictation.
 
 rules:
   # Order matters: first match wins, and window-title matching is by
   # substring. So the specific app rules come first; otherwise a code
-  # editor showing "slack_bot.py" would match the chat rule (and auto-send).
+  # editor showing "slack_bot.py" would match the chat rule (and would send,
+  # for anyone who turned auto_send on for it).
 
   # Password managers: never deliver dictation into a password field
   - id: password-managers
@@ -69,10 +81,11 @@ rules:
     initial_prompt: "Programming context. Identifiers, snake_case, camelCase, file paths, regex."
     style: verbatim
 
-  # Chat apps: send the message immediately, casual tone bias
+  # Chat apps: casual tone bias. Pasted, not sent: auto_send is opt-in (see
+  # "Sending chat messages" above), because an unexpected ENTER posts a
+  # half-finished or misheard message for everyone to read.
   - id: chat-apps
     match: ["slack.exe", "discord.exe", "telegram.exe", "whatsapp.exe", "Slack", "Discord"]
-    auto_send: true
     style: casual
     list_formatting: false   # a new line would send the message early
     initial_prompt: "Casual chat message. Conversational tone."

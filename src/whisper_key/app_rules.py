@@ -18,6 +18,14 @@ from .utils import get_user_app_data_path
 USER_FILE = "app_rules.yaml"
 DEFAULTS_FILE = "app_rules.defaults.yaml"
 
+# Values earlier versions shipped and this one withdrew. A pre-0.21 full copy
+# of the defaults still holds them, but they came from the defaults, not the
+# user, so migration doesn't keep them as edits (issue #41: chat apps used to
+# press Enter after every dictation; sending is opt-in now).
+RETIRED_DEFAULTS = {
+    'chat-apps': {'auto_send': True},
+}
+
 USER_FILE_HEADER = """\
 # Whisper Local — your per-app rules
 #
@@ -30,8 +38,9 @@ USER_FILE_HEADER = """\
 #       style: casual
 #
 #     # change a shipped rule, naming its id and only the keys you want different
+#     # (here: chat apps press ENTER to send after pasting; off by default)
 #     - id: chat-apps
-#       auto_send: false
+#       auto_send: true
 #
 #     # turn a shipped rule off
 #     - id: terminals
@@ -118,7 +127,8 @@ class AppRules:
         try:
             self.rules, _ = load_layered(
                 DEFAULTS_FILE, self._path, "rules", USER_FILE_HEADER,
-                id_key="id", identity=_match_identity, rematch=_closest_shipped)
+                id_key="id", identity=_match_identity, rematch=_closest_shipped,
+                retired=RETIRED_DEFAULTS)
             self._mtime = self._path.stat().st_mtime if self._path.exists() else 0.0
         except Exception as e:
             self.logger.error(f"Failed to load {self._path}: {e}")

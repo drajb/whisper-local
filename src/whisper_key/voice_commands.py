@@ -15,6 +15,7 @@ from typing import Optional
 
 import pyperclip
 
+from .clipboard_manager import InputTargetChanged
 from .defaults_merge import load_layered
 from .utils import get_user_app_data_path
 from .platform import keyboard
@@ -186,14 +187,18 @@ class VoiceCommandManager:
             self.logger.error(f"Failed to reload commands: {e}")
             print(f"   ⚠ Failed to reload commands.yaml: {e}")
 
-    def execute_command(self, command: dict, use_auto_enter: bool = False):
+    # `target_guard` (from the state manager) says whether focus is still where
+    # the command recording started; text a command types is held back if not.
+    def execute_command(self, command: dict, use_auto_enter: bool = False, target_guard=None):
         trigger = command.get('trigger', '')
-        self._execute_action(command, trigger, use_auto_enter)
+        self._execute_action(command, trigger, use_auto_enter, target_guard)
         for step in command.get('then', []) or []:
             if isinstance(step, dict):
-                self._execute_action(step, trigger + " · then", use_auto_enter=False)
+                self._execute_action(step, trigger + " · then", use_auto_enter=False,
+                                     target_guard=target_guard)
 
-    def _execute_action(self, command: dict, trigger: str, use_auto_enter: bool = False):
+    def _execute_action(self, command: dict, trigger: str, use_auto_enter: bool = False,
+                        target_guard=None):
         # Tested by value, not key presence, to match _validate_commands: a
         # user override that clears an action writes `hotkey: null`, and the
         # key is still there.
@@ -209,7 +214,8 @@ class VoiceCommandManager:
         elif command.get('hotkey') is not None:
             self._send_hotkey(command['hotkey'], trigger)
         elif command.get('type') is not None:
-            self._deliver_text(self._expand_template(command['type']), trigger, use_auto_enter)
+            self._deliver_text(self._expand_template(command['type']), trigger, use_auto_enter,
+                               target_guard)
         elif command.get('rephrase') is not None:
             self._execute_rephrase(command['rephrase'], trigger)
         elif command.get('delay') is not None:
@@ -327,10 +333,12 @@ class VoiceCommandManager:
             self.logger.error(f"Failed to send hotkey '{trigger}': {e}")
             print(f"   Failed to send hotkey: {e}")
 
-    def _deliver_text(self, text: str, trigger: str, use_auto_enter: bool = False):
+    def _deliver_text(self, text: str, trigger: str, use_auto_enter: bool = False,
+                      target_guard=None):
         try:
             if self.clipboard_manager:
-                self.clipboard_manager.deliver_transcription(text, use_auto_enter)
+                self.clipboard_manager.deliver_transcription(text, use_auto_enter,
+                                                             target_guard=target_guard)
                 if self.log_transcriptions:
                     self.logger.info(f"Delivered text '{trigger}': {text}")
                 else:
@@ -339,6 +347,10 @@ class VoiceCommandManager:
             else:
                 self.logger.error("No clipboard manager available for type command")
                 print("   Failed: clipboard manager not available")
+        except InputTargetChanged:
+            # Canned text, so nothing is lost by not typing it: say why.
+            self.logger.warning(f"Not typed for '{trigger}': the window changed after the command was spoken")
+            print("   ✗ Not typed: the window changed while you were speaking the command")
         except Exception as e:
             self.logger.error(f"Failed to deliver text '{trigger}': {e}")
             print(f"   Failed to deliver text: {e}")

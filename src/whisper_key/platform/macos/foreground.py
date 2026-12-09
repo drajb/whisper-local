@@ -1,5 +1,6 @@
 # platform/macos/foreground.py
-# Identifies the frontmost application for per-app rules.
+# Identifies the frontmost application for per-app rules. The input-target
+# identity is not implemented here yet (see get_input_target).
 # Windows mirror: platform/windows/foreground.py.
 import logging
 
@@ -20,3 +21,11 @@ def get_foreground_app() -> dict:
     except Exception as e:
         logger.debug(f"Foreground app probe failed: {e}")
         return {}
+
+
+# Mirrors the Windows identity of the current input target. Not implemented on
+# macOS yet: telling two windows or fields apart needs the Accessibility API,
+# and an identity that changes when nothing moved would block good pastes. None
+# means "unknown", so pastes behave exactly as before.
+def get_input_target():
+    return None
