@@ -31,6 +31,12 @@ OPENVINO_MARKERS = ("openvino_encoder_model.xml", "openvino_decoder_model.xml")
 WEIGHT_FILES = ("model.bin", "openvino_encoder_model.bin")
 USER_SETTINGS = "user_settings.yaml"
 
+# What a local model folder needs before it can load (see model_folder_problems).
+# faster-whisper falls back to fetching the tokenizer from huggingface.co when
+# the folder has none, which is exactly what an offline machine can't do.
+CT2_TOKENIZER_FILES = ("tokenizer.json", "vocabulary.txt", "vocabulary.json")
+OPENVINO_WEIGHT_FILES = ("openvino_encoder_model.bin", "openvino_decoder_model.bin")
+
 
 # Which model format a folder holds: 'ct2', 'openvino', or None if neither.
 def _detect_model_format(folder: Path):
@@ -39,6 +45,36 @@ def _detect_model_format(folder: Path):
     if all((folder / f).exists() for f in OPENVINO_MARKERS):
         return "openvino"
     return None
+
+
+# Why a local model folder isn't ready to load, as short phrases such as
+# "model.bin is empty"; an empty list means it looks complete. An interrupted
+# copy or download leaves the file names behind with nothing (or too little) in
+# them, so the names alone prove nothing (issue #48). Sizes only, never hashes:
+# --doctor runs this on every call and a large model is gigabytes.
+def model_folder_problems(folder) -> list:
+    folder = Path(folder)
+    if not folder.is_dir():
+        return ["folder not found"]
+
+    # Any OpenVINO marker means the folder was meant to be that format, so
+    # judge it by that format's files rather than report a missing model.bin.
+    if any((folder / f).exists() for f in OPENVINO_MARKERS):
+        weights, companions, tokenizers = OPENVINO_WEIGHT_FILES, OPENVINO_MARKERS, ()
+    else:
+        weights, companions, tokenizers = ("model.bin",), ("config.json",), CT2_TOKENIZER_FILES
+
+    problems = []
+    for name in weights:
+        path = folder / name
+        if not path.is_file():
+            problems.append(f"{name} missing")
+        elif path.stat().st_size == 0:
+            problems.append(f"{name} is empty")
+    problems.extend(f"{name} missing" for name in companions if not (folder / name).is_file())
+    if tokenizers and not any((folder / name).is_file() for name in tokenizers):
+        problems.append("no tokenizer (" + " or ".join(tokenizers) + ")")
+    return problems
 
 
 def _hf_cache_root() -> Path:

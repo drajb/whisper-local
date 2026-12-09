@@ -91,9 +91,11 @@ def _build_engine():
     )
 
     backend = whisper_cfg.get('backend', 'faster_whisper')
-    # The "languages you speak" list is a dictation setting; an API request
-    # names its own language, or leaves detection open across all of them.
-    engine = create_whisper_engine({**whisper_cfg, 'languages': None}, vad_manager, registry)
+    # The same YAML means the same thing here as for dictation (issue #45): a
+    # request that names no language is auto-detected within whisper.languages.
+    # A request's own `language` is set on engine.language per request (see
+    # do_POST), and the engine only consults the list when that is unset.
+    engine = create_whisper_engine(whisper_cfg, vad_manager, registry)
     print(f"   Backend = {backend}  ·  model = {whisper_cfg['model']}  ·  device = {whisper_cfg['device']}")
     return engine
 

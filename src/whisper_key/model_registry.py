@@ -63,15 +63,23 @@ class ModelRegistry:
     def is_model_cached(self, key: str, cache_folder: str = None) -> bool:
         model = self.get_model(key)
         if model and model.is_local_path:
-            # Either format counts: an imported folder holds CTranslate2 or
-            # OpenVINO weights, and model_transfer knows the file names.
-            from .model_transfer import WEIGHT_FILES
-            return any(os.path.exists(os.path.join(model.source, weights))
-                       for weights in WEIGHT_FILES)
+            # A local folder is never downloaded, so "cached" means "ready to
+            # load": an empty model.bin left by an interrupted copy is not.
+            return not self.local_model_problems(key)
         cache_folder = cache_folder or self.get_cache_folder(key)
         if not cache_folder:
             return False
         return os.path.exists(os.path.join(self.get_hf_cache_path(), cache_folder))
+
+    # What is missing or broken in a local model folder (empty list when it
+    # looks complete, or when the model isn't a local folder at all). Either
+    # format counts, and model_transfer knows both formats' file names.
+    def local_model_problems(self, key: str) -> list:
+        model = self.get_model(key)
+        if not (model and model.is_local_path):
+            return []
+        from .model_transfer import model_folder_problems
+        return model_folder_problems(model.source)
 
     def _is_streaming_model_cached(self, key: str) -> bool:
         model = self.streaming_models.get(key)
