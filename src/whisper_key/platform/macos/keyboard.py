@@ -118,6 +118,12 @@ def send_paste():
     send_hotkey('cmd', 'v')
 
 
+# No-op: macOS has no Start menu, and the Quartz event tap can swallow keys
+# outright. Windows mirror: platform/windows/keyboard.py (issue #51).
+def suppress_start_menu():
+    pass
+
+
 def type_text(text: str):
     pass  # SendInput method not used in macOS
 

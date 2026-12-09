@@ -439,8 +439,10 @@ system_tray: # System Tray Settings
     # Tooltip text when hovering over tray icon
     tooltip: Whisper Local
 
-console: # Console Window Management (whisper-local-hideable.exe only)
-    # Hide console window after startup (requires system tray)
+console: # Console Window Management (Windows)
+    # Run without a console window (requires system tray). A launch that opens
+    # a console (whisper-local.exe, or `whisper-local` in a terminal) hands over
+    # to a copy of itself under pythonw.exe and exits. Output goes to app.log.
     start_hidden: false
 
 onboarding: # First-run setup state (managed automatically)

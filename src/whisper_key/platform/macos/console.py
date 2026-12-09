@@ -24,3 +24,9 @@ def is_minimized():
 
 def start_minimize_monitor(on_minimize):
     pass
+
+
+# No-op: a macOS launch has no console window to get rid of.
+# Windows mirror: platform/windows/console.py (issue #53).
+def relaunch_windowless(cli_args: list) -> bool:
+    return False

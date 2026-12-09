@@ -1,11 +1,17 @@
 # platform/windows/hotkeys.py
 # Global hotkey registration via the `global-hotkeys` library, including the key
-# name mapping from this app's config syntax to the library's expected format.
+# name mapping from this app's config syntax to the library's expected format,
+# and Start menu suppression for chords that contain the Win key (issue #51).
 # macOS mirror: platform/macos/hotkeys.py (NSEvent taps).
+import logging
 import time
 
 from global_hotkeys import (clear_hotkeys, register_hotkeys, start_checking_hotkeys,
                              stop_checking_hotkeys)
+
+from . import keyboard
+
+logger = logging.getLogger(__name__)
 
 # global-hotkeys library expects: 'control + window + shift' format
 KEY_MAP = {
@@ -22,6 +28,34 @@ def _normalize_hotkey(hotkey_str: str) -> str:
     converted = [KEY_MAP.get(k.strip(), k.strip()) for k in keys]
     return ' + '.join(converted)
 
+
+# The library's names for the Win key: 'window' is either one, the others pin a side.
+_WIN_KEY_NAMES = {'window', 'left_window', 'right_window'}
+
+
+def _contains_win_key(normalized_hotkey: str) -> bool:
+    return any(part.strip() in _WIN_KEY_NAMES for part in normalized_hotkey.split('+'))
+
+
+# global-hotkeys polls GetAsyncKeyState, so it sees keys but can't consume them:
+# releasing Win after Ctrl+Win would still open Start (issue #51). The library
+# calls a press callback once per press, the moment the whole chord is down, so
+# Win is still held here and one mask tap per press is enough. The tap goes
+# first because the app's callback can take a while (starting a recording).
+def _with_start_menu_suppressed(press_callback):
+    if press_callback is None:
+        return None
+
+    def press():
+        try:
+            keyboard.suppress_start_menu()
+        except Exception as e:
+            # Worst case Start opens; the hotkey itself must still fire, and an
+            # exception escaping here would kill the library's checker thread.
+            logger.debug(f"Start menu suppression failed: {e}")
+        press_callback()
+    return press
+
 # REPLACES the current bindings — it does not add to them. The macOS mirror
 # rebinds its whole list on every call, and callers rely on that: the pause
 # hotkey re-registers a reduced set and then the full set again on resume.
@@ -35,9 +69,11 @@ def register(bindings: list):
     clear_hotkeys()
     normalized = []
     for binding in bindings:
-        hotkey_str = binding[0]
-        normalized_binding = [_normalize_hotkey(hotkey_str)] + binding[1:]
-        normalized.append(normalized_binding)
+        hotkey = _normalize_hotkey(binding[0])
+        press_callback = binding[1] if len(binding) > 1 else None
+        if _contains_win_key(hotkey):
+            press_callback = _with_start_menu_suppressed(press_callback)
+        normalized.append([hotkey, press_callback] + binding[2:])
     register_hotkeys(normalized)
 
 def start():
