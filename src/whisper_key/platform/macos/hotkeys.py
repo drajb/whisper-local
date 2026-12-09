@@ -64,6 +64,16 @@ MODIFIER_FLAGS = {
 
 MODIFIER_MASK = (1 << 18) | (1 << 20) | (1 << 19) | (1 << 17) | (1 << 23)
 
+# Windows-only modifiers: skipped here, so a config shared with Windows
+# ("ctrl+win") still loads on a Mac.
+WINDOWS_ONLY_KEYS = ('win', 'window', 'windows', 'super')
+
+
+# Every key name a hotkey string may use here. Mirrors the Windows backend's
+# known_key_names(); hotkey_validation checks config against it (issue #52).
+def known_key_names() -> frozenset:
+    return frozenset(KEY_CODES) | frozenset(MODIFIER_FLAGS) | frozenset(WINDOWS_ONLY_KEYS)
+
 
 @dataclass
 class ParsedBinding:
@@ -108,7 +118,7 @@ def _parse_hotkey_string(hotkey_str: str) -> tuple[int, int | None]:
     keycode = None
 
     for part in parts:
-        if part in ('win', 'window', 'windows', 'super'):
+        if part in WINDOWS_ONLY_KEYS:
             continue
 
         if part in MODIFIER_FLAGS:

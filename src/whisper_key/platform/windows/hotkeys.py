@@ -17,6 +17,13 @@ KEY_MAP = {
     'esc': 'escape',
 }
 
+# Every key name register() accepts: the library's own table plus this app's
+# aliases. hotkey_validation checks config against it so an unknown key is
+# caught before register() raises on it (issue #52).
+def known_key_names() -> frozenset:
+    from global_hotkeys.keycodes import vk_key_names
+    return frozenset(vk_key_names) | frozenset(KEY_MAP)
+
 def _normalize_hotkey(hotkey_str: str) -> str:
     keys = hotkey_str.lower().split('+')
     converted = [KEY_MAP.get(k.strip(), k.strip()) for k in keys]

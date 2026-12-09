@@ -12,6 +12,7 @@ from typing import List, Optional
 
 from ruamel.yaml import YAML
 
+from .settings_file import dump_yaml_atomically
 from .utils import get_user_app_data_path
 
 logger = logging.getLogger(__name__)
@@ -54,8 +55,7 @@ def add_word(word: str) -> bool:
         return False
     current.append(word)
     whisper['hotwords'] = current
-    with open(user_path, 'w', encoding='utf-8') as f:
-        yaml.dump(data, f)
+    dump_yaml_atomically(user_path, yaml, data)
     print(f"   ✓ Added '{word}' to whisper.hotwords ({len(current)} total)")
     return True
 
@@ -78,8 +78,7 @@ def remove_word(word: str) -> bool:
     current.remove(word)
     whisper['hotwords'] = current
     data['whisper'] = whisper
-    with open(user_path, 'w', encoding='utf-8') as f:
-        yaml.dump(data, f)
+    dump_yaml_atomically(user_path, yaml, data)
     print(f"   ✓ Removed '{word}' from dictionary ({len(current)} left)")
     return True
 

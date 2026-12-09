@@ -11,6 +11,7 @@ from typing import Iterable
 
 from ruamel.yaml import YAML
 
+from .settings_file import dump_yaml_atomically
 from .utils import get_user_app_data_path
 
 logger = logging.getLogger(__name__)
@@ -126,5 +127,4 @@ def _merge_hotwords(words):
     current = list(whisper.get('hotwords') or [])
     merged = list(dict.fromkeys(current + list(words)))
     whisper['hotwords'] = merged
-    with open(user_path, 'w', encoding='utf-8') as f:
-        yaml.dump(data, f)
+    dump_yaml_atomically(user_path, yaml, data)
