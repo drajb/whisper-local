@@ -147,6 +147,23 @@ def send_paste():
     send_hotkey('ctrl', 'v')
 
 
+# ── Start menu suppression for Win-key hotkeys (issue #51) ──────────────────
+# Windows opens Start when Win is released, unless some other key event
+# happened while Win was down. The polling hotkey backend can't swallow keys,
+# so Ctrl+Win (the default record hotkey) used to pop Start over the app being
+# dictated into. Tapping an unassigned virtual key while Win is still held is
+# that "other key event": Start stays shut and nothing else reacts to the key.
+# AutoHotkey's menu mask key (#MenuMaskKey) uses this same code, 0xE8.
+#
+# 0xE8 is safe from our own hotkeys: global-hotkeys polls only the keys named
+# in registered chords, and no chord or stop key in this app names 0xE8.
+VK_MENU_MASK = 0xE8
+
+
+def suppress_start_menu():
+    _send([_make_vk_input(VK_MENU_MASK), _make_vk_input(VK_MENU_MASK, KEYEVENTF_KEYUP)])
+
+
 def type_text(text: str):
     inputs = []
     for char in text:
