@@ -1878,6 +1878,10 @@ class AutostartTests(unittest.TestCase):
             calls.clear()
             autostart._mac_build_launcher(['/opt/other/python3', '-m', 'whisper_key.main'])
             self.assertIn('/usr/bin/xcrun', calls, 'a new command needs a new launcher')
+            calls.clear()
+            with mock.patch.dict(autostart._MAC_LAUNCHER_ENTITLEMENTS, {'com.apple.security.device.audio-input': False}):
+                autostart._mac_build_launcher(['/opt/other/python3', '-m', 'whisper_key.main'])
+            self.assertIn('/usr/bin/xcrun', calls, 'changed entitlements must rebuild the launcher')
 
     def test_failed_rebuild_keeps_the_working_launcher(self):
         # For example, Xcode was updated and its license not yet accepted.
@@ -1928,6 +1932,10 @@ class AutostartTests(unittest.TestCase):
             info = plistlib.loads((app / 'Contents' / 'Info.plist').read_bytes())
             self.assertTrue(info['LSUIElement'])
             self.assertIn('NSMicrophoneUsageDescription', info)
+            ent = subprocess.run(['/usr/bin/codesign', '-d', '--entitlements', '-', '--xml', str(app)],
+                                 capture_output=True)
+            self.assertEqual(ent.returncode, 0, ent.stderr.decode(errors='replace'))
+            self.assertTrue(plistlib.loads(ent.stdout).get('com.apple.security.device.audio-input'))
         # Turning Start on login off deletes the app. Turning it back on must give
         # the same signature, or macOS asks for both permissions again.
         self.assertEqual(cdhashes[0], cdhashes[1])
