@@ -135,6 +135,9 @@ _MAC_LAUNCHER_INFO = {
     "LSUIElement": True,
     "NSMicrophoneUsageDescription": "Whisper Local transcribes your dictation on this Mac.",
 }
+_MAC_LAUNCHER_ENTITLEMENTS = {
+    "com.apple.security.device.audio-input": True,
+}
 _LSREGISTER = ("/System/Library/Frameworks/CoreServices.framework/Frameworks/"
                "LaunchServices.framework/Support/lsregister")
 
@@ -172,8 +175,9 @@ def _mac_build_launcher(command):
     try:
         header = _mac_command_header(command)
         info = plistlib.dumps(_MAC_LAUNCHER_INFO)
+        entitlements = plistlib.dumps(_MAC_LAUNCHER_ENTITLEMENTS)
         built_from = hashlib.sha256(
-            b"\0".join([_MAC_LAUNCHER_SOURCE.read_bytes(), header, info])).hexdigest()
+            b"\0".join([_MAC_LAUNCHER_SOURCE.read_bytes(), header, info, entitlements])).hexdigest()
         if (record.is_file() and record.read_text() == built_from
                 and _mac_run(["/usr/bin/codesign", "--verify", "--strict", str(app)]).returncode == 0):
             return executable
@@ -192,13 +196,15 @@ def _mac_build_launcher(command):
             (staged / "Contents" / "MacOS").mkdir(parents=True)
             (staged / "Contents" / "Info.plist").write_bytes(info)
             (Path(build) / "command.h").write_bytes(header)
+            entitlements_path = Path(build) / "launcher.entitlements"
+            entitlements_path.write_bytes(entitlements)
             _mac_run(["/usr/bin/xcrun", "clang", "-O2", "-I", build, "-framework", "ApplicationServices",
                       "-o", str(staged / "Contents" / "MacOS" / _MAC_LAUNCHER_NAME),
                       str(_MAC_LAUNCHER_SOURCE)], check=True, timeout=120)
             # The hardened runtime makes dyld ignore DYLD_* variables, so no code
             # can be injected into the launcher itself.
             _mac_run(["/usr/bin/codesign", "--force", "--sign", "-", "--options", "runtime",
-                      str(staged)], check=True)
+                      "--entitlements", str(entitlements_path), str(staged)], check=True)
             _mac_run(["/usr/bin/codesign", "--verify", "--strict", str(staged)], check=True)
             if app.exists():
                 os.replace(app, Path(build) / "replaced.app")
