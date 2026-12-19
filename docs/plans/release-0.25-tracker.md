@@ -52,11 +52,11 @@ decision for the maintainer, not taken autonomously).
 
 - [x] Hub redesign merged to master
 - [x] All of the above merged, tests green locally and in the CI-like env (608 tests, 2026-12-18)
-- [ ] CI green on Windows, macOS, Linux
+- [x] CI green on Windows, macOS, Linux (f807ad2)
 - [x] Docs: README (new screenshots), CHANGELOG, project index, troubleshooting, FAQ, vision.md, CONTRIBUTING
 - [x] Real launch check (test instance, clean log, --doctor all passed)
-- [ ] Tag v0.25.0, verify PyPI and release assets
-- [ ] Reply to and close every issue; thank contributors on their PRs
+- [x] Tag v0.25.0, verify PyPI and release assets (2026-12-18: PyPI 0.25.0; exe, sha256, wheel, sdist)
+- [x] Reply to and close every issue; thank contributors on their PRs (#40 stays open as the plan for a low-level keyboard hook)
 
 ## Session notes (2026-12-08, stopped at the usage limit)
 
