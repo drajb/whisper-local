@@ -135,6 +135,10 @@ _MAC_LAUNCHER_INFO = {
     "LSUIElement": True,
     "NSMicrophoneUsageDescription": "Whisper Local transcribes your dictation on this Mac.",
 }
+# The hardened runtime denies the microphone to a binary without this
+# entitlement, silently: no prompt, no Privacy entry, and Python (which macOS
+# judges by the launcher that started it) records pure silence (issue #71).
+# Hashed into built-from.sha256 so existing helpers rebuild with it.
 _MAC_LAUNCHER_ENTITLEMENTS = {
     "com.apple.security.device.audio-input": True,
 }
@@ -163,6 +167,22 @@ def _mac_command_header(command) -> bytes:
     return f"static char *const COMMAND[] = {{{strings}, NULL}};\n".encode()
 
 
+# What a launcher for `command` is built from: the C source, the command, the
+# Info.plist and the entitlements. Saved next to the app after every build, so
+# a change to any of them means a rebuild.
+def _mac_launcher_fingerprint(command, with_entitlements: bool = True) -> str:
+    parts = [_MAC_LAUNCHER_SOURCE.read_bytes(), _mac_command_header(command),
+             plistlib.dumps(_MAC_LAUNCHER_INFO)]
+    if with_entitlements:
+        parts.append(plistlib.dumps(_MAC_LAUNCHER_ENTITLEMENTS))
+    return hashlib.sha256(b"\0".join(parts)).hexdigest()
+
+
+def _mac_launcher_record() -> Path:
+    # Outside the bundle, so it isn't part of the signature.
+    return _mac_launcher_dir() / "built-from.sha256"
+
+
 # Returns the launcher's executable for `command`, building it first if needed,
 # or None if it can't be built. Building needs clang from Apple's Command Line
 # Tools. It happens in a temporary folder, and the new app replaces the old one
@@ -170,14 +190,12 @@ def _mac_command_header(command) -> bytes:
 def _mac_build_launcher(command):
     app = _mac_launcher_dir() / f"{_MAC_LAUNCHER_NAME}.app"
     executable = app / "Contents" / "MacOS" / _MAC_LAUNCHER_NAME
-    # Outside the bundle, so it isn't part of the signature.
-    record = _mac_launcher_dir() / "built-from.sha256"
+    record = _mac_launcher_record()
     try:
         header = _mac_command_header(command)
         info = plistlib.dumps(_MAC_LAUNCHER_INFO)
         entitlements = plistlib.dumps(_MAC_LAUNCHER_ENTITLEMENTS)
-        built_from = hashlib.sha256(
-            b"\0".join([_MAC_LAUNCHER_SOURCE.read_bytes(), header, info, entitlements])).hexdigest()
+        built_from = _mac_launcher_fingerprint(command)
         if (record.is_file() and record.read_text() == built_from
                 and _mac_run(["/usr/bin/codesign", "--verify", "--strict", str(app)]).returncode == 0):
             return executable
@@ -291,8 +309,10 @@ def _mac_agent_uses_launcher() -> bool:
 # Tools available. Without them there is nothing better to offer, so it is left
 # alone rather than nagged about on every launch.
 def _mac_repair_if_broken() -> bool:
-    if not _mac_is_enabled() or _mac_agent_uses_launcher():
+    if not _mac_is_enabled():
         return False
+    if _mac_agent_uses_launcher():
+        return _mac_add_microphone_to_old_launcher()
     tools = _mac_run(["/usr/bin/xcode-select", "-p"])
     if tools.returncode != 0:
         return False
@@ -301,6 +321,28 @@ def _mac_repair_if_broken() -> bool:
     if repaired:
         logger.warning("Repaired the login item: it now starts through the Whisper Local app")
     return repaired
+
+
+# A launcher built by 0.24.1 or older was signed without the microphone
+# entitlement, so at login the mic records silence (issue #71). Rebuild it once,
+# but only if it was built for the command this app would use now (the old
+# fingerprint matches), so a launcher made for another install isn't
+# retargeted. Reads one small file at startup; no subprocess when up to date.
+def _mac_add_microphone_to_old_launcher() -> bool:
+    try:
+        built_from = _mac_launcher_record().read_text().strip()
+    except OSError:
+        return False
+    command = _launch_command()
+    if built_from != _mac_launcher_fingerprint(command, with_entitlements=False):
+        return False
+    # Same path as before, so the LaunchAgent needs no change. A failed build
+    # keeps the old launcher (see _mac_build_launcher).
+    if _mac_build_launcher(command) is None:
+        return False
+    logger.warning("Rebuilt the login helper so macOS can give it microphone access (issue #71). "
+                   "macOS asks for the microphone and Accessibility once more.")
+    return True
 
 
 # ── public API ──

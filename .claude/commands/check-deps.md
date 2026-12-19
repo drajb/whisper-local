@@ -12,10 +12,16 @@ For each dependency:
 
 ## Special attention: ctranslate2
 
-ctranslate2 is PINNED (==) because:
-- AMD ROCm wheels in `onboarding.py` must match the exact version
-- ROCm wheel URLs in `PinW/ctranslate2-rocm-wheels` need updating if version changes
-- NVIDIA CUDA runtime package compatibility may change between versions
+ctranslate2 is a RANGE (`>=4.7.1,<5`), not a pin, so new Python versions get
+wheels as soon as upstream ships them (issue #69). Keep in mind:
+- The floor matches the AMD ROCm wheels in `onboarding.py`
+  (`PinW/ctranslate2-rocm-wheels`, installed with `--force-reinstall --no-deps`).
+  Raise it only together with new ROCm wheel URLs.
+- NVIDIA setup installs CUDA 12 + cuDNN 9 runtimes; a ctranslate2 release that
+  moves to another CUDA major must be capped until `NVIDIA_PACKAGES` and
+  `platform/windows/gpu.py` follow.
+- A 5.x release is excluded by the cap: check its changelog and faster-whisper
+  compatibility before widening.
 
 If a new ctranslate2 version exists:
 - Check GitHub releases at https://github.com/OpenNMT/CTranslate2/releases for changelog

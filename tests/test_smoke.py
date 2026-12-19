@@ -5311,6 +5311,46 @@ class LoginItemRepairTests(unittest.TestCase):
             run.assert_not_called()
             enable.assert_not_called()
 
+    # --- #71: launchers from 0.24.1 were signed without the microphone ---
+    # entitlement, so at login the mic recorded silence. Startup rebuilds such
+    # a launcher once, and only one built for this same install.
+    def _repair_existing_launcher(self, record_text):
+        import tempfile
+        import unittest.mock as mock
+        from whisper_key import autostart
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            self._home_with_agent(home, [str(home.joinpath(*self.LAUNCHER))])
+            with mock.patch.object(Path, 'home', return_value=home):
+                text = record_text(autostart, autostart._launch_command())
+                if text is not None:
+                    record = autostart._mac_launcher_record()
+                    record.parent.mkdir(parents=True, exist_ok=True)
+                    record.write_text(text)
+                with mock.patch.object(autostart, '_mac_build_launcher', return_value='/launcher') as build, \
+                     mock.patch.object(autostart, '_mac_run') as run:
+                    result = autostart._mac_repair_if_broken()
+            return result, build.call_count, run.call_count
+
+    def test_launcher_without_the_microphone_is_rebuilt_once(self):
+        old = lambda autostart, command: autostart._mac_launcher_fingerprint(command, with_entitlements=False)
+        repaired, built, _ = self._repair_existing_launcher(old)
+        self.assertTrue(repaired)
+        self.assertEqual(built, 1)
+
+    def test_current_launcher_is_left_alone_without_spawning_anything(self):
+        current = lambda autostart, command: autostart._mac_launcher_fingerprint(command)
+        repaired, built, ran = self._repair_existing_launcher(current)
+        self.assertFalse(repaired)
+        self.assertEqual((built, ran), (0, 0))
+
+    def test_launcher_built_for_another_install_is_not_retargeted(self):
+        other = lambda autostart, command: autostart._mac_launcher_fingerprint(
+            ['/opt/other/python3', '-m', 'whisper_key.main'], with_entitlements=False)
+        repaired, built, _ = self._repair_existing_launcher(other)
+        self.assertFalse(repaired)
+        self.assertEqual(built, 0)
+
     def test_no_agent_means_nothing_to_repair(self):
         repaired, enabled, ran = self._repair(args=None)
         self.assertFalse(repaired)

@@ -47,7 +47,11 @@ dependencies = [
     # Fixed upstream in SYSTRAN/faster-whisper#1495 but not released yet: drop
     # this cap once we require a faster-whisper release that includes it.
     "av>=11,<19",
-    "ctranslate2==4.7.1",
+    # A range, not a pin, so new Pythons get wheels (4.8.4+ ships cp315, #69).
+    # The floor stays at 4.7.1 because the AMD ROCm wheels that GPU setup
+    # installs (onboarding.py, --force-reinstall --no-deps) are built for 4.7.1;
+    # 4.x keeps CUDA 12 + cuDNN 9, which the NVIDIA setup installs.
+    "ctranslate2>=4.7.1,<5",
     "numpy>=1.24.0",
     "soxr>=0.3.0",
     "sherpa-onnx>=1.11.3",

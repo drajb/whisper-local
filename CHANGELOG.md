@@ -90,6 +90,20 @@ to everyone who reported, diagnosed and contributed.
 - Tests now run with `python -m unittest discover -s tests -t .`.
 
 ### Fixed
+- **Hotkeys could stop working until a restart** (#70, Windows). The hotkey
+  library runs every hotkey action on the one thread that watches the
+  keyboard, so an action that failed or got stuck left every hotkey dead with
+  nothing in the log. Actions now run on their own worker, a watchdog restarts
+  the keyboard watcher if it stops, and an action stuck for 30 seconds is
+  logged with where it is stuck. Thanks @Githubisincomprehensiblegarbage.
+- **Start on login recorded silence on macOS** (#71). The login helper was
+  signed without the microphone entitlement, so macOS never asked for mic
+  access. The first start after upgrading rebuilds the helper; at the next
+  login macOS asks for the microphone and for Accessibility once more. Thanks
+  @ayadjabir for the diagnosis and @chc108 for the fix (#72).
+- **Installs on Python 3.15** (#69). `ctranslate2` is now `>=4.7.1,<5` instead
+  of exactly 4.7.1, so new installs get 4.9.x, which has Python 3.15 wheels
+  and upstream security fixes. Thanks @laenan8466.
 - **Invented text on short clips** (#57). A short clip that came back as a
   long paragraph (often an echo of a long `initial_prompt`) or as one phrase
   repeated is now decoded again without the prompt and hotwords, and any loop

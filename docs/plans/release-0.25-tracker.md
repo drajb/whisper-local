@@ -16,6 +16,7 @@ decision for the maintainer, not taken autonomously).
 | #64 | Syncriix | Pause releases the microphone | Review, merge, port its Settings/cheat-sheet bits to the hub | done (Settings/Shortcuts ported to the hub) |
 | #63 | Syncriix | OpenVINO backend for Intel GPUs | Review the default-path changes closely; merge as opt-in | done |
 | fork | JosephAyo | `--transcribe` decoded with PyAV, any backend (#58) | Merge the branch (keeps authorship) into the hub's Transcribe | done |
+| #72 | chc108 | Sign the macOS login helper with the audio-input entitlement (#71) | Merge; added an automatic rebuild of 0.24.1 helpers on first start | done (2026-12-18) |
 
 ## Issues
 
@@ -43,11 +44,14 @@ decision for the maintainer, not taken autonomously).
 | 59 | PyAV 19 | Own decoding (+ #62 cap) | done (own decoding + #62 cap) |
 | 61 | Headset reconnect | Reopen the input stream at recording start when it died | done (stalled-stream detection + reopen; tests/test_microphone_recovery.py) |
 | 65 | Login autostart | PR #66 | done (PR #66) |
+| 69 | Python 3.15 install | `ctranslate2>=4.7.1,<5` (ROCm wheels keep the floor); 4.9.4 transcribes a sample identically to 4.7.1 | done (2026-12-18) |
+| 70 | Hotkeys go deaf (Windows) | Not an LL hook (global-hotkeys polls): actions now run on a worker, a watchdog restarts the polling thread, hung actions are logged with a stack | done (2026-12-18; tests/test_windows_platform.py; verified against the real library) |
+| 71 | macOS login helper records silence | PR #72 + startup rebuild of old helpers built for the same install | done (2026-12-18; needs a hands-on check on a Mac) |
 
 ## Release checklist
 
 - [x] Hub redesign merged to master
-- [x] All of the above merged, tests green locally and in the CI-like env (600 tests)
+- [x] All of the above merged, tests green locally and in the CI-like env (608 tests, 2026-12-18)
 - [ ] CI green on Windows, macOS, Linux
 - [x] Docs: README (new screenshots), CHANGELOG, project index, troubleshooting, FAQ, vision.md, CONTRIBUTING
 - [x] Real launch check (test instance, clean log, --doctor all passed)
@@ -85,6 +89,13 @@ org on Hugging Face (#63); the windowless relaunch of the app's own
 `pythonw.exe` with the same arguments (#53). One privacy fix was made: the
 NO_PROXY rewrite (#46) now logs a count instead of the proxy bypass values,
 because app.log goes into bug-report bundles.
+
+2026-12-18: PR #72 (chc108) read in full: it only adds an entitlements plist,
+written to the temporary build folder, to the existing ad-hoc `codesign` call,
+plus tests. No network, no new process beyond the existing codesign, no CI or
+dependency change. Merged. Issue #70's suggestion of a hook heartbeat was
+evaluated and not followed as written: the Windows hotkeys don't use a
+low-level hook, so the fix targets the real single point of failure.
 
 ## Also in this release (from the maintainer's requests, 2026-12-08)
 

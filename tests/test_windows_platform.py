@@ -1,5 +1,6 @@
 # tests/test_windows_platform.py
-# Windows-specific fixes: Start menu suppression for Win-key hotkeys (#51), the
+# Windows-specific fixes: Start menu suppression for Win-key hotkeys (#51), hotkeys
+# that survive a failing or hung action (#70), the
 # windowless relaunch behind console.start_hidden (#53) and NO_PROXY wildcard
 # normalisation for model downloads (#46). Windows-only tests skip elsewhere and
 # load platform files from disk, since the lean CI env can't import the package.
@@ -8,6 +9,7 @@ import logging
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 import unittest.mock as mock
@@ -82,6 +84,7 @@ class StartMenuSuppressionTests(unittest.TestCase):
         user32.SendInput.side_effect = lambda *a: order.append('mask')
         hotkeys.register([['ctrl+win', lambda: order.append('record'), None, False]])
         self._registered(hotkeys)['control + window'][1]()
+        self.assertTrue(hotkeys.wait_for_pending_actions())
         self.assertEqual(self._sent_keys(user32, keyboard), [(0xE8, False), (0xE8, True)],
                          'one 0xE8 down + up per press')
         self.assertEqual(order, ['mask', 'record'], 'mask first: Win is guaranteed still held')
@@ -91,6 +94,7 @@ class StartMenuSuppressionTests(unittest.TestCase):
         pressed = []
         hotkeys.register([['ctrl+shift+f13', lambda: pressed.append(1), None, False]])
         self._registered(hotkeys)['control + shift + f13'][1]()
+        self.assertTrue(hotkeys.wait_for_pending_actions())
         self.assertEqual(pressed, [1])
         user32.SendInput.assert_not_called()
 
@@ -113,8 +117,9 @@ class StartMenuSuppressionTests(unittest.TestCase):
         release = mock.Mock()
         hotkeys.register([['ctrl+win', lambda: None, release, False]])
         binding = self._registered(hotkeys)['control + window']
-        self.assertIs(binding[2], release)
         binding[2]()
+        self.assertTrue(hotkeys.wait_for_pending_actions())
+        release.assert_called_once_with()
         user32.SendInput.assert_not_called()
 
     def test_a_failed_tap_still_fires_the_hotkey(self):
@@ -124,6 +129,7 @@ class StartMenuSuppressionTests(unittest.TestCase):
         pressed = []
         hotkeys.register([['ctrl+win', lambda: pressed.append(1), None, False]])
         self._registered(hotkeys)['control + window'][1]()
+        self.assertTrue(hotkeys.wait_for_pending_actions())
         self.assertEqual(pressed, [1])
 
     def test_mask_key_is_not_a_key_our_hotkeys_poll(self):
@@ -137,6 +143,84 @@ class StartMenuSuppressionTests(unittest.TestCase):
         for os_name in ('windows', 'macos'):
             source = (ROOT / 'src' / 'whisper_key' / 'platform' / os_name / 'keyboard.py').read_text(encoding='utf-8')
             self.assertIn('def suppress_start_menu(', source, os_name)
+
+
+# ── #70: the hotkeys must never go silently dead ────────────────────────────
+class HotkeySupervisionTests(unittest.TestCase):
+    """global-hotkeys runs callbacks on its only polling thread: one that raised
+    killed it and one that blocked stopped all polling, with nothing logged."""
+
+    def _hotkeys(self):
+        _require_windows(self)
+        package = _fake_windows_package(self, {'global_hotkeys': _stand_in_module('global_hotkeys')})
+        _load_windows_module(package, 'keyboard')
+        hotkeys = _load_windows_module(package, 'hotkeys')
+        self.addCleanup(hotkeys.stop)
+        return hotkeys
+
+    def _press(self, hotkeys, name):
+        bindings = hotkeys.register_hotkeys.call_args.args[0]
+        return {binding[0]: binding for binding in bindings}[name]
+
+    def test_a_failing_action_does_not_stop_the_next_one(self):
+        hotkeys = self._hotkeys()
+        fired = []
+
+        def broken():
+            raise RuntimeError('boom')
+        hotkeys.register([['ctrl+shift+f13', broken, None, False],
+                          ['ctrl+shift+f14', lambda: fired.append('next'), None, False]])
+        with self.assertLogs(hotkeys.logger, level='ERROR'):
+            self._press(hotkeys, 'control + shift + f13')[1]()
+            self.assertTrue(hotkeys.wait_for_pending_actions())
+        self._press(hotkeys, 'control + shift + f14')[1]()
+        self.assertTrue(hotkeys.wait_for_pending_actions())
+        self.assertEqual(fired, ['next'])
+
+    def test_polling_never_waits_for_a_blocked_action(self):
+        import threading
+        hotkeys = self._hotkeys()
+        unblock = threading.Event()
+        order = []
+        hotkeys.register([['ctrl+shift+f13', lambda: (unblock.wait(5), order.append('press')),
+                           lambda: order.append('release'), False]])
+        binding = self._press(hotkeys, 'control + shift + f13')
+        polled_at = time.monotonic()
+        binding[1]()
+        binding[2]()   # the release is still seen while the press action is stuck
+        self.assertLess(time.monotonic() - polled_at, 0.5)
+        unblock.set()
+        self.assertTrue(hotkeys.wait_for_pending_actions())
+        self.assertEqual(order, ['press', 'release'], 'actions keep their order')
+
+    def test_a_dead_polling_thread_is_restarted_and_logged(self):
+        hotkeys = self._hotkeys()
+        hotkeys.register([['ctrl+shift+f13', lambda: None, None, False]])
+        hotkeys.start()
+        # The stand-in library's loop returns at once, like a thread that died.
+        hotkeys._checker_thread.join(timeout=1)
+        with self.assertLogs(hotkeys.logger, level='ERROR') as logs:
+            self.assertTrue(hotkeys._restart_checker_if_dead())
+        self.assertIn('restarting', logs.output[0])
+
+    def test_a_stopped_listener_is_left_stopped(self):
+        hotkeys = self._hotkeys()
+        hotkeys.register([['ctrl+shift+f13', lambda: None, None, False]])
+        hotkeys.start()
+        hotkeys.stop()
+        self.assertFalse(hotkeys._restart_checker_if_dead(), 'pause/settings changes stop it on purpose')
+
+    def test_a_hung_action_is_reported_once_with_its_stack(self):
+        import threading
+        hotkeys = self._hotkeys()
+        running = ('control + window press', 0.0, threading.get_ident())
+        with mock.patch.object(hotkeys, '_running_action', running), \
+                mock.patch.object(hotkeys.time, 'monotonic', return_value=hotkeys._SLOW_ACTION_SECONDS + 1):
+            with self.assertLogs(hotkeys.logger, level='WARNING') as logs:
+                reported = hotkeys._report_slow_action(None)
+            self.assertIn('control + window press', logs.output[0])
+            self.assertIn('test_windows_platform', logs.output[0], 'the stack shows where it is stuck')
+            self.assertIs(hotkeys._report_slow_action(reported), reported, 'reported once, not every pass')
 
 
 # ── #53: console.start_hidden relaunches windowless ─────────────────────────

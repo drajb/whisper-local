@@ -30,6 +30,9 @@ This creates a zip with redacted logs, `--doctor` output, and recent crashes. At
 | First word is cut off | (Should be fixed by pre-roll) Mic was slow to wake | Check `audio.host` is set to `WASAPI` on Windows |
 | Hotkey does nothing | Another app holds the same combination | Change `hotkey.recording_hotkey` in Settings; restart |
 | No hotkey does anything and the tray icon is grey | The app is paused | Press the pause hotkey again (`Ctrl+Alt+Win`), or untick **Pause hotkeys and microphone** in the tray menu |
+| Hotkeys stopped responding until a restart (0.24.1 and older, Windows) | A hotkey action failed or hung on the thread that watches the keyboard (#70) | Fixed in 0.25.0: the watcher restarts itself. If it happens again, `app.log` names the stuck action and where it is stuck; please attach it to an issue (`--bundle-logs`) |
+| macOS: started at login, the mic records silence and Whisper Local isn't under Privacy → Microphone | The login helper lacked the microphone entitlement (#71) | Fixed in 0.25.0: start the app once after upgrading (it rebuilds the helper), log in again and allow the microphone and Accessibility prompts. If no prompt appears, turn **Start on login** off and on |
+| `uv`/`pip` can't install on Python 3.15 ("ctranslate2==4.7.1 has no wheels") | 0.24.1 pinned an old ctranslate2 (#69) | Fixed in 0.25.0. Or use Python 3.11 to 3.14 |
 | Text appears as ALL CAPS | Caps Lock was on when hotkey pressed | Push-to-talk releases reset modifiers — try toggling Caps Lock off |
 | "Mic captured pure silence" in `--selftest` | OS denied mic permission to your shell/terminal | Windows: Settings → Privacy & Security → Microphone. macOS: System Settings → Privacy & Security → Microphone |
 | Level overlay never appears on Windows, though dictation works (0.23.0 and older) | The click-through style was applied to the wrong window, which then drew nothing (#35) | Fixed in 0.24.0. On older versions set `overlay.click_through: false` |
