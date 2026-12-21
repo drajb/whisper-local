@@ -11,6 +11,39 @@ from typing import Callable, Optional
 import numpy as np
 
 
+# ── Decoder settings shared with file_transcription ──────────────────────────
+# Dictation and file jobs build their whisper.cpp params here, so both honour
+# whisper.beam_size, whisper.hotwords and the initial prompt the same way.
+
+# pywhispercpp fixes the sampling strategy when a model is built, so beam
+# search is chosen at load time. beam_size above 1 matches faster-whisper's
+# beam search; 1 keeps whisper.cpp's greedy default.
+def sampling_params(beam_size) -> dict:
+    beam_size = int(beam_size or 1)
+    if beam_size <= 1:
+        return {}
+    return {'params_sampling_strategy': 1,
+            'beam_search': {'beam_size': beam_size, 'patience': -1.0}}
+
+
+# whisper.cpp has no hotwords option, so hotwords go into the initial prompt
+# ahead of any prompt text, the order faster-whisper uses. The prompt is sent
+# on every call because pywhispercpp keeps params from the previous one, so an
+# app rule's prompt would otherwise stick to later recordings.
+# carry_initial_prompt repeats the prompt in every 30 s window, as
+# faster-whisper does with hotwords. In testing, a 9-minute recording with
+# hotwords looped (65 copies of a 20-passage text) or dropped passages
+# without it, and came out clean with it.
+def prompt_params(initial_prompt, hotwords) -> dict:
+    parts = []
+    if hotwords:
+        parts.append(', '.join(str(word) for word in hotwords))
+    if initial_prompt:
+        parts.append(str(initial_prompt))
+    prompt = ' '.join(parts).strip()
+    return {'initial_prompt': prompt, 'carry_initial_prompt': bool(prompt)}
+
+
 class WhisperEngineCpp:
     def __init__(self,
                  model_key: str = "base.en",
@@ -24,7 +57,8 @@ class WhisperEngineCpp:
                  vad_manager=None,
                  model_registry=None,
                  log_transcriptions: bool = False,
-                 languages: Optional[list] = None):
+                 languages: Optional[list] = None,
+                 hallucination_guard: bool = True):
 
         try:
             from pywhispercpp.model import Model
@@ -44,6 +78,8 @@ class WhisperEngineCpp:
         self.hotwords = hotwords or []
         self.task = task if task in ('transcribe', 'translate') else 'transcribe'
         self.log_transcriptions = log_transcriptions
+        # Retries a result that looks invented (see hallucination_guard.py).
+        self.hallucination_guard = hallucination_guard
         self.vad_manager = vad_manager
         self.registry = model_registry
         self.logger = logging.getLogger(__name__)
@@ -65,7 +101,8 @@ class WhisperEngineCpp:
         print(f"🧠 Loading whisper.cpp model [{self.model_key}]...")
         print("   (Model files auto-download from ggerganov/whisper.cpp on first use)")
         try:
-            self.model = self._Model(self.model_key, n_threads=self._n_threads)
+            self.model = self._Model(self.model_key, n_threads=self._n_threads,
+                                     **sampling_params(self.beam_size))
             print(f"   ✓ whisper.cpp model [{self.model_key}] ready! (threads={self._n_threads})")
             self._warmup()
         except Exception as e:
@@ -96,6 +133,39 @@ class WhisperEngineCpp:
         except Exception as e:
             self.logger.debug(f"whisper.cpp warmup skipped: {e}")
 
+    # Runs one decode and joins the segments into plain text.
+    def _decode(self, audio_data, transcribe_kwargs) -> str:
+        segments = self.model.transcribe(audio_data, **transcribe_kwargs)
+        parts = []
+        for s in segments:
+            text_chunk = getattr(s, 'text', None) or (s if isinstance(s, str) else '')
+            parts.append(text_chunk.strip())
+        # whisper.cpp segments carry no leading space, unlike faster-whisper's
+        return ' '.join(p for p in parts if p)
+
+    # Same rule as WhisperEngine (issue #57): a short clip that comes back as a
+    # long paragraph or a loop is usually the prompt or hotwords leaking in.
+    # Decode it again with an empty prompt (sent explicitly, since pywhispercpp
+    # keeps the last call's params), keep whichever result is believable, and
+    # collapse any loop that is left.
+    def _guard_against_invention(self, audio_data, text, transcribe_kwargs) -> str:
+        from .hallucination_guard import suspicion, collapse_loops
+        duration = len(audio_data) / 16000.0
+        reason = suspicion(text, duration)
+        if not reason:
+            return text
+        self.logger.warning(f"Transcript looks invented ({reason}); decoding again without "
+                            "the prompt and hotwords")
+        retry_kwargs = {**transcribe_kwargs, **prompt_params(None, None)}
+        try:
+            retry_text = self._decode(audio_data, retry_kwargs)
+        except Exception as e:
+            self.logger.warning(f"Retry failed, keeping the first result: {e}")
+            retry_text = ''
+        if retry_text and (not suspicion(retry_text, duration) or len(retry_text) < len(text)):
+            text = retry_text
+        return collapse_loops(text)
+
     def transcribe_audio(self,
                          audio_data: Optional[np.ndarray]) -> Optional[str]:
         if audio_data is None or len(audio_data) == 0:
@@ -122,17 +192,13 @@ class WhisperEngineCpp:
             kwargs = {
                 'language': language or 'auto',
                 'translate': self.task == 'translate',
+                **prompt_params(self.initial_prompt, getattr(self, 'hotwords', None)),
             }
 
             t0 = time.time()
-            segments = self.model.transcribe(audio_data, **kwargs)
-
-            parts = []
-            for s in segments:
-                text_chunk = getattr(s, 'text', None) or (s if isinstance(s, str) else '')
-                parts.append(text_chunk.strip())
-            # whisper.cpp segments carry no leading space, unlike faster-whisper's
-            transcribed_text = ' '.join(p for p in parts if p)
+            transcribed_text = self._decode(audio_data, kwargs)
+            if getattr(self, 'hallucination_guard', True) and transcribed_text:
+                transcribed_text = self._guard_against_invention(audio_data, transcribed_text, kwargs)
 
             elapsed = time.time() - t0
             print(f"   ✓ Transcription completed in {elapsed:.1f} seconds")
@@ -157,7 +223,8 @@ class WhisperEngineCpp:
         try:
             if progress_callback:
                 progress_callback(f"Loading whisper.cpp model {new_model_key}...")
-            self.model = self._Model(new_model_key, n_threads=self._n_threads)
+            self.model = self._Model(new_model_key, n_threads=self._n_threads,
+                                     **sampling_params(self.beam_size))
             self.model_key = new_model_key
             self._warmup()
             if progress_callback:

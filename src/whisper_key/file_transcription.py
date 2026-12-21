@@ -138,14 +138,16 @@ def _load_faster_whisper_model(whisper: dict):
                         compute_type=whisper.get('compute_type', 'int8'))
 
 
-# Same model key and thread count as WhisperEngineCpp. Progress printing is
-# off because run_cli and the Transcribe page report progress themselves.
+# Same model key, thread count and beam search as WhisperEngineCpp. Progress
+# printing is off because run_cli and the Transcribe page report progress.
 def _load_whisper_cpp_model(whisper: dict):
     import os
     from pywhispercpp.model import Model
+    from .whisper_engine_cpp import sampling_params
     n_threads = max(1, (os.cpu_count() or 4) - 1)
     return Model(whisper.get('model', 'base'), n_threads=n_threads,
-                 print_progress=False, print_realtime=False)
+                 print_progress=False, print_realtime=False,
+                 **sampling_params(whisper.get('beam_size', 5)))
 
 
 # ── Transcription ────────────────────────────────────────────────────────────
@@ -172,7 +174,7 @@ def transcribe_file(path, config: dict, model=None, on_progress=None,
             on_progress(min(1.0, segment.end / duration) if duration else 0.0, segment)
 
     if _backend(config) == 'whisper_cpp':
-        segments = _transcribe_whisper_cpp(model, audio, language, task, report, cancel)
+        segments = _transcribe_whisper_cpp(model, audio, whisper, language, task, report, cancel)
     else:
         segments = _transcribe_faster_whisper(model, audio, whisper, language, task, report, cancel)
     if on_progress:
@@ -201,10 +203,12 @@ def _transcribe_faster_whisper(model, audio, whisper, language, task, report, ca
 
 
 # whisper.cpp times segments in centiseconds (10 ms ticks), so they're
-# divided by 100. language and translate are always sent, as in
+# divided by 100. language, translate and the prompt are always sent, as in
 # WhisperEngineCpp: pywhispercpp defaults to 'en' (translating any other
 # language) and keeps params from the previous call.
-def _transcribe_whisper_cpp(model, audio, language, task, report, cancel) -> list:
+def _transcribe_whisper_cpp(model, audio, whisper, language, task, report, cancel) -> list:
+    from .whisper_engine_cpp import prompt_params
+
     def to_segment(raw):
         return Segment(raw.t0 / 100.0, raw.t1 / 100.0, raw.text)
 
@@ -212,6 +216,7 @@ def _transcribe_whisper_cpp(model, audio, language, task, report, cancel) -> lis
         audio,
         language=language or 'auto',
         translate=(task == 'translate'),
+        **prompt_params(whisper.get('initial_prompt'), whisper.get('hotwords')),
         new_segment_callback=lambda raw: report(to_segment(raw)),
         abort_callback=(cancel.is_set if cancel is not None else None),
     )

@@ -2,6 +2,21 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **The whisper.cpp backend ignored your vocabulary and decoding settings.**
+  It never passed `whisper.hotwords`, `whisper.initial_prompt`, app-rule
+  prompts or `prompt_from_selection` to the model, and it always decoded
+  greedily whatever `whisper.beam_size` said. All of them now apply, in
+  dictation and file transcription. Hotwords go ahead of the prompt, the
+  order faster-whisper uses, and repeat in every 30 s window of a long
+  recording. Beam search 5 adds about 0.1 s per dictation on an M4 Pro.
+- **`whisper.hallucination_guard` now covers whisper.cpp too** (#57). With
+  prompts and hotwords reaching whisper.cpp, a short clip could echo them
+  back as invented text; it is now decoded again without them, as on
+  faster-whisper.
+
 ## [0.25.0]
 
 The biggest release yet: a new main window with a modern design, file
