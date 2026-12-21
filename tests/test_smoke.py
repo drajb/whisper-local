@@ -248,7 +248,7 @@ class WhisperCppTranscribeTests(unittest.TestCase):
 
         class FakeModel:
             def __init__(self, *args, **kwargs):
-                pass
+                self.init_kwargs = kwargs  # sampling strategy is fixed at build time
 
             def transcribe(self, audio, **kwargs):
                 calls.append(kwargs)
@@ -282,12 +282,69 @@ class WhisperCppTranscribeTests(unittest.TestCase):
         engine, calls, audio = self._make_engine()
         self.assertEqual(engine.transcribe_audio(audio), "Bonjour. Ensuite")
 
+    # Makes the fake model echo the hotwords as a loop while a prompt is set,
+    # the way Whisper invents text on a short clip (issue #57).
+    def _echo_prompt_as_loop(self, engine, calls):
+        import types
+
+        def transcribe(audio, **kwargs):
+            calls.append(kwargs)
+            if kwargs.get("initial_prompt"):
+                return [types.SimpleNamespace(text="Kubernetes autoscaler. " * 4)]
+            return [types.SimpleNamespace(text="Hello.")]
+        engine.model.transcribe = transcribe
+
+    def test_invented_text_is_decoded_again_without_the_prompt(self):
+        engine, calls, audio = self._make_engine(hotwords=["Kubernetes autoscaler"])
+        self._echo_prompt_as_loop(engine, calls)
+        self.assertEqual(engine.transcribe_audio(audio), "Hello.")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[-1]["initial_prompt"], "")
+        self.assertFalse(calls[-1]["carry_initial_prompt"])
+
+    def test_hallucination_guard_can_be_switched_off(self):
+        engine, calls, audio = self._make_engine(hotwords=["Kubernetes autoscaler"],
+                                                 hallucination_guard=False)
+        self._echo_prompt_as_loop(engine, calls)
+        self.assertIn("Kubernetes autoscaler. Kubernetes", engine.transcribe_audio(audio))
+        self.assertEqual(len(calls), 1)
+
+    def test_beam_size_above_one_builds_a_beam_search_model(self):
+        # pywhispercpp defaults to greedy decoding, ignoring whisper.beam_size
+        engine, _calls, _audio = self._make_engine(beam_size=5)
+        self.assertEqual(engine.model.init_kwargs['params_sampling_strategy'], 1)
+        self.assertEqual(engine.model.init_kwargs['beam_search']['beam_size'], 5)
+
+    def test_beam_size_one_keeps_greedy_decoding(self):
+        engine, _calls, _audio = self._make_engine(beam_size=1)
+        self.assertNotIn('params_sampling_strategy', engine.model.init_kwargs)
+
+    def test_hotwords_and_prompt_reach_whisper_cpp(self):
+        # Hotwords go ahead of the prompt, the order faster-whisper uses
+        engine, calls, audio = self._make_engine(hotwords=["LLMs", "MSR"],
+                                                 initial_prompt="Chapter notes.")
+        engine.transcribe_audio(audio)
+        self.assertEqual(calls[-1]["initial_prompt"], "LLMs, MSR Chapter notes.")
+        # Without carrying, long recordings with hotwords looped or dropped passages
+        self.assertTrue(calls[-1]["carry_initial_prompt"])
+
+    def test_an_app_rule_prompt_does_not_stick(self):
+        # state_manager sets initial_prompt per recording, and pywhispercpp keeps
+        # params between calls, so an empty prompt must be sent explicitly
+        engine, calls, audio = self._make_engine()
+        engine.initial_prompt = "Slack message."
+        engine.transcribe_audio(audio)
+        engine.initial_prompt = None
+        engine.transcribe_audio(audio)
+        self.assertEqual([c["initial_prompt"] for c in calls], ["Slack message.", ""])
+        self.assertFalse(calls[-1]["carry_initial_prompt"])
+
 
 class FileTranscriptionTests(unittest.TestCase):
     # Files are decoded once with PyAV, then the array goes to the configured
     # backend. decode_audio is faked here (CI has no PyAV), except in the one
     # test that skips without it.
-    def _transcribe(self, backend, model, seconds=2.0, **kwargs):
+    def _transcribe(self, backend, model, seconds=2.0, whisper_settings=None, **kwargs):
         import tempfile
         from unittest import mock
         import numpy as np
@@ -296,7 +353,7 @@ class FileTranscriptionTests(unittest.TestCase):
             path = f.name
         self.addCleanup(os.unlink, path)
         audio = np.zeros(int(seconds * 16000), dtype=np.float32)
-        config = {'whisper': {'backend': backend, 'language': 'auto'}}
+        config = {'whisper': {'backend': backend, 'language': 'auto', **(whisper_settings or {})}}
         with mock.patch.object(file_transcription, 'decode_audio', return_value=audio):
             return file_transcription.transcribe_file(path, config, model=model, **kwargs)
 
@@ -363,11 +420,21 @@ class FileTranscriptionTests(unittest.TestCase):
         from whisper_key.file_transcription import load_model
         loaded = []
         fake_module = types.ModuleType('pywhispercpp.model')
-        fake_module.Model = lambda key, **kwargs: loaded.append(key) or 'cpp-model'
+        fake_module.Model = lambda key, **kwargs: loaded.append((key, kwargs)) or 'cpp-model'
         with mock.patch.dict(sys.modules, {'pywhispercpp': types.ModuleType('pywhispercpp'),
                                            'pywhispercpp.model': fake_module}):
-            model = load_model({'whisper': {'backend': 'whisper_cpp', 'model': 'large-v3-turbo'}})
-        self.assertEqual((model, loaded), ('cpp-model', ['large-v3-turbo']))
+            model = load_model({'whisper': {'backend': 'whisper_cpp', 'model': 'large-v3-turbo',
+                                            'beam_size': 5}})
+        key, kwargs = loaded[0]
+        self.assertEqual((model, key), ('cpp-model', 'large-v3-turbo'))
+        self.assertEqual(kwargs['beam_search']['beam_size'], 5)  # same beam search as dictation
+
+    def test_whisper_cpp_file_jobs_get_hotwords(self):
+        model = self.FakeCppModel()
+        self._transcribe('whisper_cpp', model, whisper_settings={'hotwords': ['CTranslate2', 'LLMs']})
+        _audio, kwargs = model.calls[0]
+        self.assertEqual(kwargs['initial_prompt'], 'CTranslate2, LLMs')
+        self.assertTrue(kwargs['carry_initial_prompt'])  # keeps them past the first 30 s window
 
     @unittest.skipUnless(__import__('importlib').util.find_spec('av'), 'PyAV not installed')
     def test_decode_audio_returns_16k_mono_float32(self):
@@ -2587,6 +2654,7 @@ class EngineContractTests(unittest.TestCase):
         self.assertEqual(self._transcribe(engine, np.ones(16000, dtype="float32")), "hallo")
         self.assertEqual(captured["language"], "de")
         self.assertTrue(captured["translate"])
+        self.assertEqual(captured["initial_prompt"], "Grüezi")
         self.assertFalse(engine.change_model("base"))  # same key: falsy no-op
 
     def test_openvino_rebuilds_generation_config_each_call(self):

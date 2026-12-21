@@ -59,7 +59,7 @@ whisper: # Whisper AI Model Settings
     # Catches invented text: a short clip that comes back as a long paragraph,
     # or as one phrase repeated over and over. The clip is decoded again
     # without the initial prompt and hotwords (the usual source), and any
-    # repeated loop is collapsed. faster-whisper backend.
+    # repeated loop is collapsed. faster-whisper and whisper.cpp backends.
     hallucination_guard: true
 
     # Custom hotwords — words the model should favor during transcription
