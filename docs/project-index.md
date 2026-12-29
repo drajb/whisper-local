@@ -49,6 +49,7 @@ Open-source project maintained as `drajb/whisper-local` by Rohit Burani. Interna
 | **Per-App Rules** | `app_rules.py` | Foreground-app-specific behaviour overrides | ruamel.yaml |
 | **Layered Defaults** | `defaults_merge.py` | Loads shipped defaults under the user's app_rules/commands/transforms/profiles, and migrates pre-0.21 full copies | ruamel.yaml |
 | **Text Post-Process** | `text_postprocess.py` | Inline formatting, smart formatting, voice editing, corrections + optional Ollama polish | urllib |
+| **Edit Learning** | `edit_learning.py` | Learns dictionary words and corrections from the user's own fixes after a paste (opt-in) | wordfreq (optional) |
 | **Dictation Cleanup** | `dictation_cleanup.py` | Backtrack ("actually 3"), stutter removal, spoken lists, lowercase | re |
 | **Dictation Languages** | `dictation_languages.py` | "Languages you speak": restricts auto-detection, flags speech in other languages | - |
 | **Snippets** | `snippets.py` | Spoken shortcuts expanded inline during dictation | re |
@@ -74,6 +75,7 @@ Open-source project maintained as `drajb/whisper-local` by Rohit Burani. Interna
 | **Engine Factory** | `engine_factory.py` | Builds the configured backend's engine for the app, `--selftest`, `--serve` and `--transcribe-system` | - |
 | **Foreground App** | `platform/*/foreground.py` | Detects the active window/app for per-app rules | pywin32 / pyobjc |
 | **Mouse Trigger** | `platform/*/mouse.py` | Mouse button as push-to-talk (low-level hook on Windows) | ctypes |
+| **Text Box Reader** | `platform/windows/textbox.py` | Reads the focused text box through UI Automation, for edit learning | comtypes (optional) |
 | **Console Control** | `platform/windows/console.py` | Show/hide/own the console window (pyapp builds) | ctypes |
 
 ## Project Structure

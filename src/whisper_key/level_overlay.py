@@ -160,6 +160,60 @@ class LevelOverlay:
                 self._refresh_text()
         self._call(do)
 
+    # A small clickable note above the pill, for a word learned from an edit.
+    # It never takes the keyboard focus away from what the user is typing in.
+    def show_learned(self, message: str, on_undo, seconds: float = 7):
+        def do():
+            import tkinter as tk
+            kit = self._kit
+            self._close_note()
+            note = self._note = tk.Toplevel(self.root, bg=self.OUTLINE)
+            note.withdraw()
+            note.overrideredirect(True)
+            note.attributes('-topmost', True)
+            box = tk.Frame(note, bg=self.BG)
+            box.pack(padx=1, pady=1)
+            tk.Label(box, text=message, bg=self.BG, fg=self.TEXT, font=kit.font('small')).pack(
+                side='left', padx=(kit.px(14), kit.px(10)), pady=kit.px(9))
+            button = tk.Label(box, text='Undo', bg=self.BG, fg=self.BAR_PROCESSING,
+                              font=kit.font('small'), cursor='hand2')
+            button.pack(side='left', padx=(0, kit.px(14)), pady=kit.px(9))
+
+            def undo(_event=None):
+                self._close_note()
+                threading.Thread(target=on_undo, daemon=True, name='undo-learned').start()
+            button.bind('<Button-1>', undo)
+            note.update_idletasks()
+            w, h = note.winfo_reqwidth(), note.winfo_reqheight()
+            # The pill's planned place: hidden, it reports 0,0 as its position.
+            pill_x, pill_y = self._pill_at
+            x = pill_x + (self._w - w) // 2
+            gap = kit.px(10)
+            below = self.position.startswith('top')
+            y = pill_y + self._h + gap if below else pill_y - h - gap
+            note.geometry(f'+{x}+{y}')
+            self._never_activate(note)
+            note.deiconify()
+            note.after(int(seconds * 1000), lambda: self._note is note and self._close_note())
+        self._call(do)
+
+    _note = None
+    _pill_at = (0, 0)
+
+    def _close_note(self):
+        if self._note is not None:
+            self._note.destroy()
+            self._note = None
+
+    @staticmethod
+    def _never_activate(window):
+        if platform.system() != 'Windows':
+            return
+        import ctypes
+        frame = int(window.wm_frame(), 16)
+        style = ctypes.windll.user32.GetWindowLongW(frame, -20)
+        ctypes.windll.user32.SetWindowLongW(frame, -20, style | 0x08000000)  # WS_EX_NOACTIVATE
+
     def set_position(self, name: str):
         if name not in self.POSITIONS:
             return
@@ -354,6 +408,7 @@ class LevelOverlay:
             else:
                 x = x_margin
 
+            self._pill_at = (x, y)
             self.root.geometry(f"{width}x{height}+{x}+{y}")
         except Exception as e:
             logger.debug(f"Position failed: {e}")

@@ -434,6 +434,9 @@ class StateManager:
 
     # Called by every recording start path (dictation, command, rephrase).
     def _remember_input_target(self):
+        # Whatever the user fixed in the last dictation so far counts for this one.
+        if getattr(self, '_edit_learner', None):
+            self._edit_learner.finish()
         self._recording_guard = self._new_input_target_guard()
 
     # None when clipboard.paste_only_into_original_target is off: no checks.
@@ -871,6 +874,7 @@ class StateManager:
             if self.level_overlay:
                 self.level_overlay.show_processing()
 
+            self._refresh_dictionary()
             transcribed_text = self.whisper_engine.transcribe_audio(audio_data)
             self._offer_outsider_language()
 
@@ -1010,6 +1014,8 @@ class StateManager:
                     self.clipboard_manager.update_auto_paste(previous_auto_paste)
 
             if success:
+                if will_paste and not effective_auto_enter:
+                    self._learn_from_edits(transcribed_text, raw_postprocess_cfg)
                 self.last_transcription = transcribed_text
                 self.recent_transcriptions.appendleft(transcribed_text)
                 self.system_tray.refresh_menu()
@@ -1070,6 +1076,33 @@ class StateManager:
 
             if not (pending_device or pending_model):
                 self._update_ui_state("idle")
+
+    # Words added since the start (Dictionary page, learned from an edit).
+    def _refresh_dictionary(self):
+        set_hotwords = getattr(self.whisper_engine, 'set_hotwords', None)
+        if set_hotwords and getattr(self.config_manager, 'use_user_settings', False) is True:
+            from .dictionary import list_hotwords
+            set_hotwords(list_hotwords())
+
+    # Watches the text box just pasted into for words the user fixes; see
+    # edit_learning.py. Windows only, and off unless switched on.
+    def _learn_from_edits(self, text: str, postprocess_cfg: dict):
+        if postprocess_cfg.get('learn_from_edits') is not True:
+            return
+        try:
+            if getattr(self, '_edit_learner', None) is None:
+                from .edit_learning import EditLearner
+                from .platform.windows.textbox import open_focused
+                self._edit_learner = EditLearner(open_focused, self._show_learned)
+            self._edit_learner.watch(text, self.config_manager.get_whisper_config().get('languages'))
+        except Exception as e:
+            self.logger.warning(f"Learning from edits is unavailable: {e}")
+
+    def _show_learned(self, word: str, undo):
+        if self.level_overlay and getattr(self.level_overlay, '_available', False):
+            self.level_overlay.show_learned(f"Learned: {word}", undo)
+        else:
+            self.system_tray.notify(f"Learned: {word}. Remove it on the Dictionary page.")
 
     # history.retention_days: None keeps everything, 0 stores nothing, N keeps
     # N days. Read per delivery, so a change applies without a restart.

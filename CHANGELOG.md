@@ -2,6 +2,24 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Learn from my corrections** (Windows, off by default): fix a misheard word
+  in the text you just dictated and Whisper Local remembers it. A similar word
+  that isn't ordinary vocabulary ("cavearnets" -> "Kubernetes") becomes a
+  dictionary word and a correction; when the misheard text is a real word
+  ("cloud" -> "Claude") only the dictionary word is added, so "cloud" is never
+  replaced. Rewrites, other word forms and changed capitals are ignored. A note
+  above the pill says what was learned, with Undo. It reads only the text box it
+  pasted into, for a few minutes at most, never password boxes, and nothing
+  leaves the computer or is logged. `pip install "whisper-local[learn]"`, then
+  Settings -> Formatting, or `postprocess.learn_from_edits: true`.
+
+### Fixed
+- Words added to the dictionary now apply from the next dictation, as the app
+  says, instead of after a restart (faster-whisper backend).
+
 ## [0.25.0]
 
 The biggest release yet: a new main window with a modern design, file

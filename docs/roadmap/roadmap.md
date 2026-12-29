@@ -2,7 +2,6 @@
 @completed.md
 
 ## Next
-- As a *user* I want **"learn from my fix"** so that when I correct a dictation in place, one hotkey diffs my edit against what was typed and offers to save it as a correction or dictionary word (Wispr Flow's dictionary auto-learn, done offline)
 - As a *user* I want **restricted language auto-detect** (`whisper.languages: [en, hi]`) so switching between the languages I speak never lands on one I don't
 - As a *developer* I want **spoken casing commands** ("camel case foo bar" → `fooBar`, "snake case …") per app rule, for dictating identifiers
 - As a *user* I want **Command Mode without a selection**: "search Perplexity for …" opens a search, "write …" drafts via local Ollama

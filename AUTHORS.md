@@ -16,6 +16,7 @@ Everyone whose pull requests have been merged. Add yourself here in your first P
 - **ElHunne** ([@ElHunne](https://github.com/ElHunne))
 - **Jonathan Lelievre** ([@jolelievre](https://github.com/jolelievre))
 - **Sebastian Rohner** ([@Syncriix](https://github.com/Syncriix))
+- **Sebastian Vaisov** ([@vaisov](https://github.com/vaisov))
 
 ## Open-source projects we build on
 

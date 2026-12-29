@@ -584,6 +584,12 @@ postprocess: # Transcription post-processing pipeline
     #     to: MySQL
     replacements: []
 
+    # Learn from your own fixes. After pasting, the text box is read for up to a
+    # few minutes; a word you change to a similar one is added to the dictionary
+    # or corrections, with an Undo. Password boxes are never read and the text is
+    # not stored. Windows only: pip install 'whisper-local[learn]'.
+    learn_from_edits: false
+
     # Vocabulary corrections: one canonical spelling, many misheard variants.
     # Use this when Whisper mangles the SAME term several different ways — you
     # write the correct form once and list what you actually hear back.

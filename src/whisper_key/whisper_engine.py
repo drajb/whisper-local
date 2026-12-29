@@ -64,7 +64,7 @@ class WhisperEngine:
         self.language = None if language == 'auto' else language
         self.beam_size = beam_size
         self.initial_prompt = initial_prompt or None
-        self.hotwords = ", ".join(hotwords) if hotwords else None
+        self.set_hotwords(hotwords)
         self.task = task if task in ('transcribe', 'translate') else 'transcribe'
         self.model = None
         self.logger = logging.getLogger(__name__)
@@ -92,6 +92,11 @@ class WhisperEngine:
 
         self._load_model()
     
+    # The user's dictionary. Refreshed before each dictation, so a new word
+    # counts at once instead of after a restart.
+    def set_hotwords(self, words):
+        self.hotwords = ", ".join(str(w) for w in words or ()) or None
+
     def _get_model_source(self, model_key: str) -> str:
         if self.registry:
             return self.registry.get_source(model_key)
