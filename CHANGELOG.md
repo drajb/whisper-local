@@ -2,6 +2,17 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Better language choice for very short dictations.** With two or more
+  `whisper.languages`, a clip under 3 seconds now leans towards the language you
+  dictated in during the last 15 minutes; clear speech in another one still
+  switches. And if you delete a short dictation and say it again within 10
+  seconds, the language it was transcribed in is ruled out and the next most
+  likely one is used (Windows). Only whether Backspace or Delete was pressed is
+  checked, when a recording starts; no text is read and nothing is stored.
+
 ## [0.25.0]
 
 The biggest release yet: a new main window with a modern design, file

@@ -43,6 +43,8 @@ def _model_size_hint(model_key: str) -> str:
 
 
 class WhisperEngine:
+    language_memory = None
+
     def __init__(self,
                  model_key: str = "tiny",
                  device: str = "cpu",
@@ -89,6 +91,9 @@ class WhisperEngine:
         self.last_language_outsider = None
         # Retries a result that looks invented (see hallucination_guard.py).
         self.hallucination_guard = hallucination_guard
+        from .dictation_languages import LanguageMemory
+        # Helps with clips too short to detect; the state manager reports to it.
+        self.language_memory = LanguageMemory()
 
         self._load_model()
     
@@ -361,6 +366,12 @@ class WhisperEngine:
             self.logger.debug(f"Language detection failed, using auto: {e}")
             return None
         language, outsider = choose_language(dict(all_probs), self.allowed_languages)
+        if self.language_memory:
+            guess = language
+            language = self.language_memory.pick(dict(all_probs), self.allowed_languages,
+                                                 len(audio_data) / 16000)
+            if language != guess:
+                self.logger.info(f"Detected {guess}, using {language} (recent use or a redo)")
         self.last_language_outsider = outsider
         self.logger.info(f"Dictation language: {language}"
                          + (f" (speech sounded like {outsider})" if outsider else ""))
