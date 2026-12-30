@@ -134,6 +134,7 @@ This is a **community tool**, not a product. There's no support SLA, no roadmap 
 - 📜 **History** — every dictation, grouped by day and searchable, with copy and export (`whisper-local --history`)
 - 📖 **Vocabulary corrections** — map one canonical spelling to every way Whisper mishears it (`CAPEX: [cap x, copics]`), applied in a single pass with longest-match-wins
 - 🧠 **Self-improving accuracy** — from the History page, turn any misrecognition into a permanent correction ("Fix this everywhere…"), or let it mine your own history for names to add to your dictionary ("Suggest words"). All offline; corrections apply on your next dictation, no restart
+- ✏️ **Learns from your fixes** — correct a misheard word right after dictating and it goes into your dictionary, with an Undo. Reads only the box it pasted into, never password fields (`postprocess.learn_from_edits`, opt-in, Windows, `pip install "whisper-local[learn]"`)
 - 🎞️ **Transcribe recordings** — `whisper-local --transcribe meeting.m4a` turns an audio or video file into plain text, Markdown or SRT/VTT subtitles. It runs offline on the model and backend you dictate with, and reads mp3, m4a, wav, mp4, mov and more without an ffmpeg install
 - 🔊 **System-audio capture** *(experimental)* — `whisper-local --transcribe-system` transcribes what you *hear* (meetings, videos), not just the mic (`pip install 'whisper-local[loopback]'`, Windows-first)
 - 🔔 **Opt-in update notifications** — daily GitHub release check, fully offline by default (`update_check.enabled: true` to opt in)

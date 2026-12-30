@@ -70,6 +70,9 @@ SECTIONS = (
          'Off: nothing ever presses Enter for you, whatever a hotkey or app rule asks for.', 'toggle', None),
     )),
     ('Formatting', (
+        ('postprocess.learn_from_edits', 'Learn from my corrections', 'When you fix a word right after dictating, remembers it. '
+         'Reads only the box it pasted into, never passwords. '
+         'Windows only. Needs: pip install "whisper-local[learn]".', 'toggle', None),
         ('postprocess.inline_formatting', 'Spoken punctuation', 'Say "comma", "period" or "new paragraph" and get the symbol.', 'toggle', None),
         ('postprocess.list_formatting', 'Spoken lists', '"first ... second ..." becomes a numbered list.', 'toggle', None),
         ('postprocess.capitalize_first', 'Capitalise the first letter', 'Starts every dictation with a capital.', 'toggle', None),

@@ -90,6 +90,10 @@ noise = ["noisereduce>=3.0.0"]
 # via `whisper-local --transcribe-system`. Windows/macOS. EXPERIMENTAL.
 loopback = ["soundcard>=0.4.2"]
 
+# Learning from the user's edits (postprocess.learn_from_edits). Windows only:
+# comtypes reads the text box, wordfreq tells names from ordinary words.
+learn = ["comtypes>=1.4; sys_platform=='win32'", "wordfreq>=3.1"]
+
 [project.scripts]
 whisper-local = "whisper_key.main:main"
 wl = "whisper_key.main:main"
