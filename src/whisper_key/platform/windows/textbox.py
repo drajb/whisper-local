@@ -43,12 +43,15 @@ class FocusedTextBox:
             return False
 
 
-# Call on the thread that will use the result: COM is set up per thread.
+# Call on the thread that will use the result: COM is set up per thread. It must
+# be the multithreaded kind. The default (single-threaded) one expects the thread
+# to handle window messages, which a polling thread doesn't, and anything that
+# messages every window on the desktop then waits for it.
 def open_focused():
     try:
         import comtypes
         import comtypes.client
-        comtypes.CoInitialize()
+        comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
         api = comtypes.client.GetModule('UIAutomationCore.dll')
         uia = comtypes.client.CreateObject(_CUIAUTOMATION, interface=api.IUIAutomation)
         box = FocusedTextBox(uia, api, uia.GetFocusedElement())
