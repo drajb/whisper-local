@@ -434,9 +434,9 @@ class StateManager:
 
     # Called by every recording start path (dictation, command, rephrase).
     def _remember_input_target(self):
+        self._recording_guard = self._new_input_target_guard()
         self._recording_started_at = time.monotonic()
         self._deleted_before_recording = self._delete_key_used()
-        self._recording_guard = self._new_input_target_guard()
 
     # None when clipboard.paste_only_into_original_target is off: no checks.
     def _new_input_target_guard(self) -> Optional[InputTargetGuard]:
@@ -898,11 +898,11 @@ class StateManager:
 
             print(f"   ✓ Recorded {duration:.1f} seconds, transcribing...")
 
+            self._judge_last_dictation()
             self._update_ui_state("processing")
             if self.level_overlay:
                 self.level_overlay.show_processing()
 
-            self._judge_last_dictation()
             transcribed_text = self.whisper_engine.transcribe_audio(audio_data)
             self._offer_outsider_language()
 
@@ -1042,12 +1042,12 @@ class StateManager:
                     self.clipboard_manager.update_auto_paste(previous_auto_paste)
 
             if success:
-                self._delivered_at = time.monotonic()
-                self._delete_key_used()     # only presses from here on count
                 self.last_transcription = transcribed_text
                 self.recent_transcriptions.appendleft(transcribed_text)
                 self.system_tray.refresh_menu()
                 self.audio_feedback.play_transcription_complete_sound()
+                self._delivered_at = time.monotonic()
+                self._delete_key_used()     # only presses from here on count
                 if self.level_overlay:
                     self.level_overlay.flash_success()
                 fg = foreground.get_foreground_app() or {}
