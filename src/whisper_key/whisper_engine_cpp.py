@@ -12,6 +12,8 @@ import numpy as np
 
 
 class WhisperEngineCpp:
+    language_memory = None
+
     def __init__(self,
                  model_key: str = "base.en",
                  device: str = "cpu",
@@ -51,8 +53,10 @@ class WhisperEngineCpp:
         self._loading_thread = None
         self._progress_callback = None
         # Same contract as WhisperEngine: see dictation_languages.py.
-        from .dictation_languages import normalize_languages
+        from .dictation_languages import LanguageMemory, normalize_languages
         self.allowed_languages = normalize_languages(languages)
+        # Helps with clips too short to detect; the state manager reports to it.
+        self.language_memory = LanguageMemory()
         self.last_language_outsider = None
 
         self._Model = Model
@@ -84,6 +88,12 @@ class WhisperEngineCpp:
             self.logger.debug(f"Language detection failed, using auto: {e}")
             return None
         language, outsider = choose_language(dict(probabilities), self.allowed_languages)
+        if self.language_memory:
+            guess = language
+            language = self.language_memory.pick(dict(probabilities), self.allowed_languages,
+                                                 len(audio_data) / 16000)
+            if language != guess:
+                self.logger.info(f"Detected {guess}, using {language} (recent use or a redo)")
         self.last_language_outsider = outsider
         return language
 

@@ -435,6 +435,8 @@ class StateManager:
     # Called by every recording start path (dictation, command, rephrase).
     def _remember_input_target(self):
         self._recording_guard = self._new_input_target_guard()
+        self._recording_started_at = time.monotonic()
+        self._deleted_before_recording = self._delete_key_used()
 
     # None when clipboard.paste_only_into_original_target is off: no checks.
     def _new_input_target_guard(self) -> Optional[InputTargetGuard]:
@@ -660,6 +662,35 @@ class StateManager:
             self.logger.debug(f"Selection grab failed: {e}")
         return ''
     
+    # ── Deleted and said again: the language was probably wrong ─────────────
+    _delivered_at = None
+    _recording_started_at = 0.0
+    _deleted_before_recording = False
+    REDO_WITHIN_SECONDS = 10
+
+    # False where the platform can't tell (macOS): then only recent use counts.
+    def _delete_key_used(self) -> bool:
+        try:
+            from .platform import keyboard as kb
+            return kb.delete_key_used() is True
+        except (ImportError, AttributeError):
+            return False
+
+    # Tells the engine what became of the previous dictation before it picks a
+    # language for this one; see LanguageMemory.
+    def _judge_last_dictation(self):
+        from .dictation_languages import LanguageMemory
+        memory = getattr(self.whisper_engine, 'language_memory', None)
+        if not isinstance(memory, LanguageMemory):
+            return
+        delivered, self._delivered_at = self._delivered_at, None
+        verdict = None if delivered is None else 'kept'
+        if (delivered is not None and self._deleted_before_recording
+                and self._recording_started_at - delivered <= self.REDO_WITHIN_SECONDS):
+            verdict = 'redo'
+            self.logger.info("Last dictation was deleted and is being said again")
+        memory.judge_last(verdict)
+
     # The last recording was confidently in a language outside the user's
     # list, so it was transcribed as the closest listed one, likely badly.
     # Say so once per language per session, naming where to add it (Wispr
@@ -867,6 +898,7 @@ class StateManager:
 
             print(f"   ✓ Recorded {duration:.1f} seconds, transcribing...")
 
+            self._judge_last_dictation()
             self._update_ui_state("processing")
             if self.level_overlay:
                 self.level_overlay.show_processing()
@@ -1014,6 +1046,8 @@ class StateManager:
                 self.recent_transcriptions.appendleft(transcribed_text)
                 self.system_tray.refresh_menu()
                 self.audio_feedback.play_transcription_complete_sound()
+                self._delivered_at = time.monotonic()
+                self._delete_key_used()     # only presses from here on count
                 if self.level_overlay:
                     self.level_overlay.flash_success()
                 fg = foreground.get_foreground_app() or {}

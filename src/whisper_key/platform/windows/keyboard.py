@@ -198,3 +198,10 @@ _MODIFIER_VKS = (0x10, 0x11, 0x12, 0x5B, 0x5C)
 
 def modifiers_held() -> bool:
     return any(user32.GetAsyncKeyState(vk) & 0x8000 for vk in _MODIFIER_VKS)
+
+
+# Whether Backspace or Delete went down since the last call. Windows remembers
+# one press per key, so nothing has to listen to the keyboard meanwhile.
+def delete_key_used() -> bool:
+    states = [user32.GetAsyncKeyState(vk) for vk in (0x08, 0x2E)]
+    return any(state & 0x8001 for state in states)
