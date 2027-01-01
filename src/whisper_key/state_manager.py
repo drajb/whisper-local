@@ -1126,6 +1126,11 @@ class StateManager:
     # OptionalComponent-wrapped: a disabled tray or a non-TTY terminal is a
     # silent no-op rather than a branch at each call site.
     def _update_ui_state(self, state: str):
+        # Every kind of recording passes here as it starts: bring an unloaded
+        # model back while the user talks (faster-whisper engine only).
+        prepare = getattr(getattr(self, 'whisper_engine', None), 'prepare', None)
+        if state == "recording" and prepare:
+            prepare(lambda: self.audio_recorder.get_recording_status())
         self.system_tray.update_state(state)
         self.terminal_title.update_state(state)
 

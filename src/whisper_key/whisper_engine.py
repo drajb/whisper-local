@@ -56,7 +56,9 @@ class WhisperEngine:
                  model_registry = None,
                  log_transcriptions: bool = False,
                  languages: list = None,
-                 hallucination_guard: bool = True):
+                 hallucination_guard: bool = True,
+                 unload_after: float = 0,
+                 unload_completely: bool = False):
 
         self.model_key = model_key
         self.device = device
@@ -74,6 +76,8 @@ class WhisperEngine:
         self._loading_thread = None
         self._progress_callback = None
 
+        self.unload_after = float(unload_after or 0)
+        self.unload_completely = bool(unload_completely)
         self.vad_manager = vad_manager
         # Why the last transcribe_audio() returned nothing, when it was an
         # error rather than silence. The pipeline reads it so a CUDA fault
@@ -91,6 +95,7 @@ class WhisperEngine:
         self.hallucination_guard = hallucination_guard
 
         self._load_model()
+        self._schedule_unload()
     
     def _get_model_source(self, model_key: str) -> str:
         if self.registry:
@@ -198,6 +203,7 @@ class WhisperEngine:
 
                 self.model_key = new_model_key
                 self.logger.info(f"Whisper model [{new_model_key}] loaded successfully (async)")
+                self._schedule_unload()
 
                 if progress_callback:
                     progress_callback("Model ready!")
@@ -237,6 +243,85 @@ class WhisperEngine:
         except Exception as e:
             self.logger.debug(f"Whisper warmup skipped: {e}")
 
+    # ── Memory only while dictating (whisper.unload_after_seconds) ──────────
+    # A model nobody is using can hold gigabytes. After a quiet spell it is
+    # unloaded, and loading it again starts with the next recording, so it is
+    # normally back before the user has finished talking.
+    unload_after = 0
+    unload_completely = False
+    _unload_timer = None
+    _unload_due = 0.0
+    _is_recording = None
+    _model_lock = threading.RLock()
+
+    # Called when a recording starts. Returns at once. is_recording() tells
+    # whether it is still running: a long one must not be unloaded under.
+    def prepare(self, is_recording=None):
+        self._is_recording = is_recording
+        if self.unload_after > 0:
+            threading.Thread(target=self._prepare, daemon=True, name='whisper-reload').start()
+
+    def _prepare(self):
+        with self._model_lock:
+            try:
+                self._ensure_loaded()
+            except Exception as e:
+                # transcribe_audio() tries again and reports it if it still fails.
+                self.logger.warning(f"Could not load the model yet: {e}")
+            self._schedule_unload()
+
+    def _ensure_loaded(self):
+        ct2_model = getattr(self.model, 'model', None)
+        if getattr(ct2_model, 'model_is_loaded', True) is False:
+            t0 = time.time()
+            ct2_model.load_model()
+            self.logger.info(f"Model loaded again in {time.time() - t0:.2f}s")
+
+    def _schedule_unload(self):
+        if self.unload_after <= 0:
+            return
+        if self._unload_timer:
+            self._unload_timer.cancel()
+        self._unload_due = time.monotonic() + self.unload_after
+        self._unload_timer = threading.Timer(self.unload_after, self._unload_if_idle)
+        self._unload_timer.daemon = True
+        self._unload_timer.start()
+
+    # On a GPU the model moves to normal memory, from where it returns fastest;
+    # with unload_completely, and always on the CPU, it is dropped and read from
+    # disk again.
+    def _unload_if_idle(self):
+        with self._model_lock:
+            # Used again while this timer was waiting for the lock.
+            if time.monotonic() < self._unload_due - 0.05:
+                return
+            if self._is_recording and self._is_recording():
+                self._schedule_unload()
+                return
+            ct2_model = getattr(self.model, 'model', None)
+            if getattr(ct2_model, 'model_is_loaded', False) is not True:
+                return
+            keep = self.active_device == 'cuda' and not self.unload_completely
+            try:
+                ct2_model.unload_model(to_cpu=keep)
+                self.logger.info("Model idle: " + ("moved to normal memory" if keep else "unloaded"))
+            except Exception as e:
+                self.logger.warning(f"Could not unload the idle model: {e}")
+
+    # The model is loaded first if it was idle; see _transcribe() for the rest.
+    def transcribe_audio(self, audio_data: np.ndarray) -> Optional[str]:
+        with self._model_lock:
+            try:
+                self._ensure_loaded()
+                return self._transcribe(audio_data)
+            except Exception as e:
+                # E.g. another program took the GPU's memory in the meantime.
+                self.last_error = str(e) or e.__class__.__name__
+                self.logger.error(f"Could not load the model again: {e}")
+                return None
+            finally:
+                self._schedule_unload()
+
     # Mono float32 @ 16 kHz in, plain text out (None/'' when there's no speech).
     # An optional VAD pre-check short-circuits silent clips so we don't pay for a
     # full decode on an accidental hotkey press. Callers rely on this contract —
@@ -265,8 +350,8 @@ class WhisperEngine:
             text, info = retry_text, retry_info
         return collapse_loops(text), info
 
-    def transcribe_audio(self,
-                         audio_data: np.ndarray) -> Optional[str]:
+    def _transcribe(self,
+                    audio_data: np.ndarray) -> Optional[str]:
         if self.model is None:
             return None
         

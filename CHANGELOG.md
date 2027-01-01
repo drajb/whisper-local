@@ -2,6 +2,15 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Free memory when idle** (off by default, faster-whisper backend): set
+  `whisper.unload_after_seconds`, e.g. 30, and the model is unloaded when you
+  haven't dictated for that long. Loading it again starts with the next
+  recording, so it is normally ready before you stop talking. On a GPU it waits
+  in normal memory unless `whisper.unload_completely` is on.
+
 ## [0.25.0]
 
 The biggest release yet: a new main window with a modern design, file
