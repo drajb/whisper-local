@@ -73,6 +73,15 @@ whisper: # Whisper AI Model Settings
     # accuracy when dictating edits to existing text (code, docs).
     prompt_from_selection: false
 
+    # Free memory after this many seconds without dictating; 0 = never. The model
+    # loads again when you start to record, usually before you stop talking. On a
+    # GPU it waits in normal memory (back in ~0.2 s); on the CPU it is dropped and
+    # read from disk (~0.5 s for a turbo model). faster-whisper backend only.
+    unload_after_seconds: 0
+
+    # On a GPU, free normal memory as well: ~1 s to come back instead of ~0.2 s.
+    unload_completely: false
+
     # Whisper task: "transcribe" outputs in the source language, "translate"
     # outputs in English regardless of source language. The translate profile
     # toggles this; you can also flip it manually here.

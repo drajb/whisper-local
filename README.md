@@ -393,6 +393,8 @@ Delete the file and restart to reset to defaults. Highlights:
 | `whisper.hotwords` | `[]` | Words the model should favour — names, jargon |
 | `whisper.languages` | `[]` | The languages you dictate in, e.g. `[en, fr]`: auto-detection picks only from these |
 | `whisper.hallucination_guard` | `true` | Re-decodes a short clip that came back as a long paragraph or a repeated loop, without the prompt and hotwords |
+| `whisper.unload_after_seconds` | `0` | Frees the model's memory after this long without dictating; it loads again as you start to record. `0` = keep it loaded |
+| `whisper.unload_completely` | `false` | On a GPU, also frees normal memory (about 1 s to come back instead of 0.2 s) |
 | `hotkey.recording_hotkey` | `ctrl+win` | Configurable |
 | `hotkey.recording_mode` | `push_to_talk` | `push_to_talk` (hold to talk) or `toggle` |
 | `hotkey.double_tap_to_lock` | `false` | Double-tap the record hotkey for hands-free recording |

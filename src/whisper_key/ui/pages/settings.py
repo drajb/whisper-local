@@ -127,6 +127,10 @@ SECTIONS = (
         ('whisper.device', 'Compute device', 'GPU uses an NVIDIA or AMD card (cuda). Needs the GPU setup.', 'segmented', [('cpu', 'CPU'), ('cuda', 'GPU')]),
         ('whisper.compute_type', 'Precision', 'int8 is fastest on CPU; float16 suits GPUs.', 'segmented',
          [('int8', 'int8'), ('float16', 'float16'), ('float32', 'float32')]),
+        ('whisper.unload_after_seconds', 'Free memory when idle (seconds)', 'Unloads the model when you have not dictated for '
+         'this long. It loads again as you start to record. 0 keeps it loaded.', 'number', None),
+        ('whisper.unload_completely', 'Free normal memory too (GPU)', 'When idle, a GPU model otherwise waits in normal '
+         'memory, which brings it back faster.', 'toggle', None),
         ('whisper.beam_size', 'Beam size', '1 to 10. Higher is a little more accurate and slower.', 'number', None),
         ('whisper.initial_prompt', 'Context prompt', 'A short list of terms that primes Whisper. Keep it short.', 'text', None),
         ('whisper.prompt_from_selection', 'Use selected text as context', 'Reads your selection when recording starts, to spell names right.', 'toggle', None),
